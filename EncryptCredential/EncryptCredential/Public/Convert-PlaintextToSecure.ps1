@@ -19,8 +19,12 @@ Function Convert-PlaintextToSecure {
 
 .PARAMETER Scope
     Machine  (default) - decryptable on this machine only, by any account that can read the keyfile
-    User               - decryptable on this machine only AND only by the current user account
-    Portable           - legacy single-layer format (keyfile only, no machine binding);
+    User               - decryptable on this machine only AND only by the current user account.
+                         Enforced by Windows (DPAPI) only. On Linux/macOS it behaves like Machine:
+                         any account that can read the keyfile can decrypt.
+                         Windows caveat: does not work for scheduled tasks with "Do not store
+                         password" (S4U logon), as DPAPI cannot unlock the user key there.
+    Portable          - legacy single-layer format (keyfile only, no machine binding);
                          use this only if you need to move ciphertexts between machines together with the keyfile
 
 .EXAMPLE

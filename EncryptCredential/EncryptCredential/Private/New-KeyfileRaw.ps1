@@ -42,10 +42,9 @@ Function New-KeyfileRaw {
             $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
             $rng.GetBytes($Key)
             $rng.Dispose()
-            [System.IO.File]::WriteAllBytes($Path, $Key)
 
-            # Restrict file access to the current user only
-            Set-KeyfilePermission -Path $Path
+            # Create the file already restricted to the current user only
+            Write-KeyfileBytes -Path $Path -Bytes $Key
 
         } else {
 

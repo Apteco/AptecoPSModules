@@ -64,10 +64,13 @@ Function Export-Keyfile {
                 Write-Error "There is already an file at the path '$( $Path )'. Please use -Force to overwrite the file"
             } else {
 
-                Copy-Item -Path $Script:keyfile -Destination $Path -Force
-
-                # The copy inherits the destination folder permissions, so restrict it again
-                Set-KeyfilePermission -Path $Path
+                # Not Copy-Item: a copy would inherit the destination folder permissions
+                # until restricted afterwards. Write a new file that is restricted from the start.
+                $keyBytes = [System.IO.File]::ReadAllBytes(( Resolve-Path -Path $Script:keyfile ).ProviderPath)
+                If ( (Test-Path -Path $Path) -eq $true ) {
+                    Remove-Item -Path $Path -Force
+                }
+                Write-KeyfileBytes -Path $Path -Bytes $keyBytes
 
                 # Change it to the new path
                 $Script:keyfile = $Path
