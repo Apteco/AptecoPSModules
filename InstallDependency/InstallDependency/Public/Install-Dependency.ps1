@@ -12,6 +12,9 @@ Function Install-Dependency {
     Uses Get-PSEnvironment (from the ImportDependency module) to discover already-installed modules and
     local/global NuGet packages, so it only installs or updates what is actually missing or outdated.
 
+    A module or package that fails to install does not stop the others. When anything failed, the function
+    throws at the end with the list of failed names, so a setup script can tell.
+
     Please make sure to have the Modules WriteLog and ImportDependency, and PowerShellGet (>= 2.2.4), installed.
 
 .EXAMPLE
@@ -37,18 +40,19 @@ Function Install-Dependency {
 .PARAMETER ExcludeDependencies
     By default, this script is installing dependencies for every nuget package. This can be deactivated with this switch.
 .PARAMETER KeepPackage
-    By default, the raw .nupkg files left behind by Install-Package -Destination inside LocalPackageFolder are
-    removed after a successful install (matching Install-NuGetPackage's default). The .nuspec is extracted out
+    By default, the raw .nupkg files that this call's Install-Package -Destination leaves inside LocalPackageFolder
+    are removed after a successful install (matching Install-NuGetPackage's default). The .nuspec is extracted out
     of each .nupkg first, so the package stays discoverable by Get-LocalPackage/Import-Dependency. Set this
-    switch to keep the .nupkg files instead.
+    switch to keep the .nupkg files instead. .nupkg files that were already there before the call are never removed.
 .PARAMETER SuppressWarnings
     Flag to log warnings, but not redirect to the host.
 .PARAMETER KeepLogfile
-    Flag to keep an existing logfile rather than creating a new one.
+    Keep logging into the caller's logfile. By default the function logs into .\dependencies_install.log and
+    switches back to the caller's logfile when it is done.
 .NOTES
     Created by : gitfvb
 .LINK
-    Project Site: https://github.com/Apteco/Install-Dependencies/tree/main/Install-Dependencies
+    Project Site: https://github.com/Apteco/AptecoPSModules/tree/main/InstallDependency
 #>
 
 
@@ -77,7 +81,7 @@ Function Install-Dependency {
          [Switch]$SuppressWarnings = $false           # Flag to log warnings, but not put redirect to the host
 
         ,[Parameter(Mandatory=$false)][ValidateNotNullOrEmpty()]
-         [Switch]$KeepLogfile = $false           # Flag to keep existing logfile
+         [Switch]$KeepLogfile = $false           # Keep logging into the caller's logfile instead of dependencies_install.log
 
     )
 
@@ -98,39 +102,43 @@ Function Install-Dependency {
         #-----------------------------------------------
 
         $processStart = [datetime]::now
-        $getLogfile = Get-Logfile
 
-        If ( $KeepLogfile -eq $false -and $null -ne $getLogfile ) {
-            $currentLogfile = Get-Logfile
-            $logfile = ".\dependencies_install.log"
-            $logfileAbsolute = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($logfile)
+        # Check if this is Pwsh Core. Also gathers already-installed modules and
+        # local/global NuGet packages (for the given folder) so the checks below
+        # don't need to re-query PowerShellGet/PackageManagement themselves.
+        # Done before the logfile switch, so the elevation check below cannot leave the caller's logfile switched.
+        $psEnv = Get-PSEnvironment -LocalPackageFolder $LocalPackageFolder
+        $isCore = $psEnv.IsCore
+
+        # Check if elevated rights are needed
+        If ( $GlobalPackage.Count -gt 0 -and $psEnv.IsElevated -eq $false) {
+            throw "To install global packages, you need elevated rights, so please restart PowerShell with Administrator privileges!"
+        }
+
+        # Without -KeepLogfile, log into dependencies_install.log and switch back to the caller's logfile in End
+        # (same rule as Import-Dependency)
+        $switchedLogfile = $false
+        If ( $KeepLogfile -eq $false ) {
+            $currentLogfile = Get-Logfile -WarningAction SilentlyContinue
+            $currentLogfileOverride = Get-LogfileOverride
+            $logfileAbsolute = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(".\dependencies_install.log")
             Set-Logfile -Path $logfileAbsolute
+            $switchedLogfile = $true
             Write-Log -message "----------------------------------------------------" -Severity VERBOSE
             Write-Log -Message "Changed logfile from '$( $currentLogfile )' to '$( $logfileAbsolute )'"
-        } else {
-            $logfile = ".\dependencies_install.log"
-            Set-Logfile -Path $logfile
-            Write-Log -message "----------------------------------------------------" -Severity VERBOSE
+        }
+
+        # Run in End, and before every throw in Process, because a throw skips End
+        $switchLogfileBack = {
+            If ( $switchedLogfile -eq $true -and -not [String]::IsNullOrEmpty($currentLogfile) ) {
+                Write-Log -Message "Changing logfile back to '$( $currentLogfile )'"
+                Set-Logfile -Path $currentLogfile -DisableOverride:( $currentLogfileOverride -ne $true )
+            }
         }
 
         # Remember the current processID
         $processId = Get-ProcessId
 
-        $writeToHost = $true
-        If ( $SuppressWarnings -eq $true ) {
-            $writeToHost = $false
-        }
-
-
-        #-----------------------------------------------
-        # DOING SOME CHECKS
-        #-----------------------------------------------
-
-        # Check if this is Pwsh Core. Also gathers already-installed modules and
-        # local/global NuGet packages (for the given folder) so the checks below
-        # don't need to re-query PowerShellGet/PackageManagement themselves.
-        $psEnv = Get-PSEnvironment -LocalPackageFolder $LocalPackageFolder
-        $isCore = $psEnv.IsCore
         Write-Log -Message "Using PowerShell version $( $psEnv.PSVersion ) and $( $psEnv.PSEdition ) edition"
 
         # pwsh keeps the Windows PowerShell inbox module store (...\WindowsPowerShell\v1.0\Modules) on
@@ -176,11 +184,6 @@ Function Install-Dependency {
         # Check execution policy
         Write-Log -Message "Your execution policy is currently: $( $psEnv.ExecutionPolicy.Process )" -Severity VERBOSE
 
-        # Check if elevated rights are needed
-        If ( $GlobalPackage.Count -gt 0 -and $psEnv.IsElevated -eq $false) {
-            throw "To install global packages, you need elevated rights, so please restart PowerShell with Administrator privileges!"
-        }
-
 
         #-----------------------------------------------
         # NUGET SETTINGS
@@ -214,23 +217,12 @@ Function Install-Dependency {
         $Script:installCount_m = 0
         $Script:installCount_l = 0
         $Script:installCount_g = 0
+        $failedInstalls = [System.Collections.ArrayList]@()    # Names that could not be installed, thrown in End
 
     }
 
 
     Process {
-
-        #-----------------------------------------------
-        # CHECK POWERSHELL GALLERY REPOSITORY
-        #-----------------------------------------------
-
-        # TODO Implement version checks with [System.Version]::Parse("x.y.z")
-        If ( $Module.Count -gt 0 ) {
-            $powershellRepo = @( Get-PackageSource -ProviderName $powerShellSourceProviderName )
-            If ( $powershellRepo.Count -eq 0 ) {
-                Write-Log "No module repository found! Please make sure to add a repository to your machine!" -Severity WARNING
-            }
-        }
 
         # Install newer PackageManagement if needed (already known from Get-PSEnvironment, no extra lookup needed).
         # -ProviderName disambiguates against NuGet.org, which coincidentally also hosts a package
@@ -268,70 +260,29 @@ Function Install-Dependency {
             }
         }
 
+
+        #-----------------------------------------------
+        # CHECK POWERSHELL GALLERY REPOSITORY
+        #-----------------------------------------------
+
         If ( $Module.Count -gt 0 ) {
 
             $psGetSource = $null
-
             try {
-
-                # Get PowerShellGet sources
-                $powershellRepo = @( Get-PackageSource -ProviderName $powerShellSourceProviderName )
-
-                # See if PSRepo needs to get registered
-                If ( $powershellRepo.count -ge 1 ) {
-                    Write-Log -Message "You have at minimum 1 $( $powerShellSourceProviderName ) repository. Good!"  -Severity VERBOSE
-                } elseif ( $powershellRepo.count -eq 0 ) {
-                    # Auto-register the well-known PSGallery instead of prompting: a $Host.UI.PromptForChoice
-                    # here hangs any non-interactive/service/CI run, and the previous 'exit 0' on "No" would
-                    # terminate the whole host process. A caller that wants a different gallery can register
-                    # it before calling Install-Dependency.
-                    Write-Log -Message "No $( $powerShellSourceProviderName ) repository registered -- registering the default PSGallery now" -Severity WARNING
+                $psGetSource = Get-PreferredPackageSource -ProviderName $powerShellSourceProviderName -PreferredName $powerShellSourceName -Register {
                     try {
                         Register-PSRepository -Default -ErrorAction Stop | Out-Null
                     } catch {
                         Register-PSRepository -Name $powerShellSourceName -SourceLocation $powerShellSourceLocation -InstallationPolicy Trusted -ErrorAction SilentlyContinue | Out-Null
                     }
-                    $powershellRepo = @( Get-PackageSource -ProviderName $powerShellSourceProviderName -ErrorAction SilentlyContinue )
-                    # A still-empty $powershellRepo falls through to the "no repository available" branch
-                    # below, which leaves $psGetSource $null and is turned into a terminating error after
-                    # the catch.
                 }
-
-                # Choose repository. Prefer PSGallery when present, otherwise the first one -- a
-                # Request-Choice prompt here would hang non-interactive/service/CI runs.
-                If ( $powershellRepo.count -ge 1 ) {
-
-                    $psGetSource = $powershellRepo | Where-Object { $_.Name -eq $powerShellSourceName } | Select-Object -First 1
-                    If ( $null -eq $psGetSource ) {
-                        $psGetSource = $powershellRepo[0]
-                    }
-                    If ( $powershellRepo.count -gt 1 ) {
-                        Write-Log -Message "Multiple $( $powerShellSourceProviderName ) repositories found -- using '$( $psGetSource.Name )'" -Severity VERBOSE
-                    }
-
-                } else {
-
-                    Write-Log -Message "There is no $( $powerShellSourceProviderName ) repository available"  -Severity WARNING
-                    $psGetSource = $null
-
-                }
-
-                # Not prompting to change the repository's trust setting -- that Request-Choice blocks
-                # non-interactive runs, and flipping a user's repo trust is a surprising side effect.
-                # The module installs below pass -Force so an untrusted PSGallery does not prompt either.
-                If ( $null -ne $psGetSource -and $psGetSource.IsTrusted -eq $false ) {
-                    Write-Log -Message "Repository '$( $psGetSource.Name )' is not marked trusted; installing with -Force so it does not prompt. Run 'Set-PSRepository -Name $( $psGetSource.Name ) -InstallationPolicy Trusted' to silence this." -Severity VERBOSE
-                }
-
             } catch {
-
-                Write-Log -Message "There is a problem with the repository check!" -Severity WARNING
-
+                Write-Log -Message "There is a problem with the repository check: $( $_.Exception.Message )" -Severity WARNING
             }
 
-            # Outside the try so it actually stops the run (unlike the old 'exit 0', which killed the
-            # whole host process): if we still have no gallery, module installs below cannot work.
+            # If we still have no gallery, module installs below cannot work
             If ( $null -eq $psGetSource ) {
+                & $switchLogfileBack
                 throw "No usable $( $powerShellSourceProviderName ) repository is available. Register one (e.g. 'Register-PSRepository -Default') and re-run Install-Dependency."
             }
 
@@ -344,19 +295,20 @@ Function Install-Dependency {
 
         If ( $Module.count -gt 0 ) {
 
-            try {
+            Write-Log "Checking Module dependencies" -Severity VERBOSE
 
-                Write-Log "Checking Module dependencies" -Severity VERBOSE
+            # Already known from Get-PSEnvironment (scanned once in Begin), so no
+            # per-module Get-InstalledModule round-trip is needed here anymore.
+            $installedModules = @( $psEnv.InstalledModules | Where-Object { $null -ne $_ } )
 
-                # Already known from Get-PSEnvironment (scanned once in Begin), so no
-                # per-module Get-InstalledModule round-trip is needed here anymore.
-                $installedModules = @( $psEnv.InstalledModules | Where-Object { $null -ne $_ } )
+            $Module | Where-Object { $_ -notin @("PowerShellGet","PackageManagement") } | ForEach-Object {
 
-                $Module | Where-Object { $_ -notin @("PowerShellGet","PackageManagement") } | ForEach-Object {
+                $psModule = $_
 
-                    $psModule = $_
+                Write-Log "Checking module: $( $psModule )" -Severity VERBOSE
 
-                    Write-Log "Checking module: $( $psModule )" -Severity VERBOSE
+                # One try per module: a failure is recorded and the remaining modules are still installed
+                try {
 
                     If ( $ExcludeDependencies -eq $true ) {
                         $psModuleDependencies = Find-Module -Name $psModule
@@ -367,37 +319,31 @@ Function Install-Dependency {
                     $psModuleDependencies | ForEach-Object {
 
                         $mod = $_
-                        $installedMatches = @( $installedModules | Where-Object { $_.Name -eq $mod.Name } )
+                        # Multiple entries can exist per module (e.g. WindowsPowerShell vs PSCore paths)
+                        $installedVersions = @( $installedModules | Where-Object { $_.Name -eq $mod.Name } | ForEach-Object { "$( $_.Version )" } )
 
-                        If ( $installedMatches.Count -gt 0 ) {
-
-                            Write-Log -Message "Module $( $mod.Name ) is already installed" -Severity VERBOSE
-
-                            # Multiple entries can exist per module (e.g. WindowsPowerShell vs PSCore paths), take the newest
-                            $alreadyInstalledModule = $installedMatches | Sort-Object { [version]( $_.Version -replace '[^0-9.]', '0' ) } -Descending | Select-Object -First 1
-
-                            If ( [version]( $mod.Version.ToString() -replace '[^0-9.]', '0' ) -gt [version]( $alreadyInstalledModule.Version -replace '[^0-9.]', '0' ) ) {
-                                Write-Log -Message "Module $( $mod.Name ) is installed with an older version $( $alreadyInstalledModule.Version ) than the available version $( $mod.Version )" -Severity VERBOSE
-                                Update-Module -Name $mod.Name -Force | Out-Null
-                                $Script:installCount_m += 1
-                            } else {
-                                Write-Log -Message "No need to update $( $mod.Name )" -Severity VERBOSE
-                            }
-                        } else {
+                        If ( $installedVersions.Count -eq 0 ) {
                             Write-Log -Message "Installing Module $( $mod.Name )" -Severity VERBOSE
                             # -Force so an untrusted PSGallery does not raise an interactive
                             # "Are you sure you want to install from an untrusted repository?" prompt.
-                            Install-Module -Name $mod.Name -Scope $psScope -AllowClobber -Force | Out-Null
+                            Install-Module -Name $mod.Name -Scope $psScope -AllowClobber -Force -ErrorAction Stop | Out-Null
+                            $Script:installCount_m += 1
+                        } elseif ( @( $installedVersions | Where-Object { ( Compare-PackageVersion -Version $_ -Other "$( $mod.Version )" ) -ge 0 } ).Count -gt 0 ) {
+                            Write-Log -Message "No need to update $( $mod.Name ), installed: $( $installedVersions -join ', ' )" -Severity VERBOSE
+                        } else {
+                            Write-Log -Message "Module $( $mod.Name ) is installed with an older version $( $installedVersions -join ', ' ) than the available version $( $mod.Version )" -Severity VERBOSE
+                            Update-Module -Name $mod.Name -Force -ErrorAction Stop | Out-Null
                             $Script:installCount_m += 1
                         }
 
                     }
 
+                } catch {
+
+                    Write-Log -Message "Cannot install module $( $psModule ): $( $_.Exception.Message )" -Severity WARNING
+                    [void]$failedInstalls.Add( $psModule )
+
                 }
-
-            } catch {
-
-                Write-Log -Message "Cannot install modules!" -Severity WARNING
 
             }
 
@@ -415,59 +361,17 @@ Function Install-Dependency {
         If ( $GlobalPackage.Count -gt 0 -or $LocalPackage.Count -gt 0 ) {
 
             $packageSource = $null
-
             try {
-
-                # Get NuGet sources
-                $sources = @( Get-PackageSource -ProviderName $packageSourceProviderName )
-
-                # See if Nuget needs to get registered
-                If ( $sources.count -ge 1 ) {
-                    Write-Log -Message "You have at minimum 1 $( $packageSourceProviderName ) repository. Good!" -Severity VERBOSE
-                } elseif ( $sources.count -eq 0 ) {
-                    # Auto-register the public NuGet v2 feed instead of prompting (a PromptForChoice hangs
-                    # non-interactive runs; the previous 'exit 0' on "No" terminated the whole host).
-                    Write-Log -Message "No $( $packageSourceProviderName ) package source registered -- registering $( $packageSourceName ) ($( $packageSourceLocation )) now" -Severity WARNING
+                $packageSource = Get-PreferredPackageSource -ProviderName $packageSourceProviderName -PreferredName $packageSourceName -Register {
                     Register-PackageSource -Name $packageSourceName -Location $packageSourceLocation -ProviderName $packageSourceProviderName -Trusted -ErrorAction SilentlyContinue | Out-Null
-                    $sources = @( Get-PackageSource -ProviderName $packageSourceProviderName -ErrorAction SilentlyContinue )
-                    # A still-empty $sources falls through to the "no repository available" branch below,
-                    # which leaves $packageSource $null and is turned into a terminating error after the catch.
                 }
-
-                # Choose repository. Prefer the feed this function registers ($packageSourceName),
-                # otherwise the first one -- a Request-Choice prompt here would hang headless runs.
-                If ( $sources.count -ge 1 ) {
-
-                    $packageSource = $sources | Where-Object { $_.Name -eq $packageSourceName } | Select-Object -First 1
-                    If ( $null -eq $packageSource ) {
-                        $packageSource = $sources[0]
-                    }
-                    If ( $sources.count -gt 1 ) {
-                        Write-Log -Message "Multiple $( $packageSourceProviderName ) sources found -- using '$( $packageSource.Name )'" -Severity VERBOSE
-                    }
-
-                } else {
-
-                    Write-Log -Message "There is no $( $packageSourceProviderName ) repository available" -Severity WARNING
-                    $packageSource = $null
-
-                }
-
-                # Not prompting to change the source's trust setting -- Request-Choice blocks
-                # non-interactive runs. The package installs below already pass -Force.
-                If ( $null -ne $packageSource -and $packageSource.IsTrusted -eq $false ) {
-                    Write-Log -Message "Package source '$( $packageSource.Name )' is not marked trusted; installing with -Force so it does not prompt." -Severity VERBOSE
-                }
-
             } catch {
-
-                Write-Log -Message "There is a problem with the repository" -Severity WARNING
-
+                Write-Log -Message "There is a problem with the package source check: $( $_.Exception.Message )" -Severity WARNING
             }
 
-            # Outside the try so it actually stops the run (unlike the old 'exit 0', which killed the
-            # whole host process): the package install loop below needs a resolved $packageSource.
+            # The package install loop below needs a resolved $packageSource
             If ( $null -eq $packageSource ) {
+                & $switchLogfileBack
                 throw "No usable $( $packageSourceProviderName ) package source is available. Register one (e.g. 'Register-PackageSource -Name ""$( $packageSourceName )"" -Location ""$( $packageSourceLocation )"" -ProviderName $( $packageSourceProviderName )') and re-run Install-Dependency."
             }
 
@@ -482,11 +386,14 @@ Function Install-Dependency {
 
             try {
 
-                Write-Log "Check lib folder" -Severity VERBOSE
-
-                If ( (Test-Path -Path $LocalPackageFolder) -eq $false ) {
-                    New-Item -Path $LocalPackageFolder -ItemType Directory
+                # Only for local packages: a global-only install must not leave a lib folder in the current folder
+                If ( $LocalPackage.Count -gt 0 -and (Test-Path -Path $LocalPackageFolder) -eq $false ) {
+                    Write-Log "Creating lib folder '$( $LocalPackageFolder )'" -Severity VERBOSE
+                    New-Item -Path $LocalPackageFolder -ItemType Directory | Out-Null
                 }
+
+                # So the clean-up below only removes the .nupkg files of this call, never ones kept by an earlier -KeepPackage run
+                $nupkgBefore = @( Get-ChildItem -Path $LocalPackageFolder -Filter "*.nupkg" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } )
 
                 Write-Log "Checking package dependencies with $( $packageSource.Name )" -Severity VERBOSE
 
@@ -498,78 +405,54 @@ Function Install-Dependency {
                 @( $LocalPackage + $GlobalPackage ) | ForEach-Object {
 
                     $psPackage = $_
-                    $globalFlag = $false
-                    $pkg = [System.Collections.ArrayList]@()
-                    If ( $GlobalPackage -contains $psPackage ) {
-                        $globalFlag = $true
-                    }
+                    $globalFlag = $GlobalPackage -contains $psPackage
+                    $scopeText = If ( $globalFlag ) { 'global' } else { 'local' }
+
+                    $isObject = ( $psPackage.GetType() ).Name -eq "PsCustomObject"
+                    $packageName = If ( $isObject ) { $psPackage.name } else { "$( $psPackage )" }
 
                     # An explicit pinned version (e.g. to keep an older, edition-specific build like
                     # DuckDB.NET 1.4.4 installed alongside a newer 1.5.0 for the same package Id) means
                     # this exact version is the thing that must exist on disk -- not "any version at
                     # least this new", which is the right semantics for an unpinned "give me latest" request
-                    $isPinned = ( ($psPackage.gettype()).Name -eq "PsCustomObject" ) -and ( $null -ne $psPackage.version )
+                    $isPinned = $isObject -and $null -ne $psPackage.version
 
                     Write-Log "Checking package: $( $psPackage )" -severity VERBOSE
 
-                    If ( ($psPackage.gettype()).Name -eq "PsCustomObject" ) {
-                        If ( $null -eq $psPackage.version ) {
-                            Write-Verbose "Looking for $( $psPackage.name ) without specific version."
-                            If ( $ExcludeDependencies -eq $true ) {
-                                [void]@( Find-Package $psPackage.name -Source $packageSource.Name -ErrorAction Continue ).foreach({$pkg.add($_)})
-                            } else {
-                                [void]@( Find-Package $psPackage.name -IncludeDependencies -Source $packageSource.Name -ErrorAction Continue ).foreach({$pkg.add($_)})
-                            }
-                        } else {
-                            Write-Verbose "Looking for $( $psPackage.name ) with version $( $psPackage.version )"
-                            If ( $ExcludeDependencies -eq $true ) {
-                                [void]@( Find-Package $psPackage.name -Source $packageSource.Name -ErrorAction Continue -RequiredVersion $psPackage.version ).foreach({$pkg.add($_)})
-                            } else {
-                                [void]@( Find-Package $psPackage.name -IncludeDependencies -Source $packageSource.Name -ErrorAction Continue -RequiredVersion $psPackage.version ).foreach({$pkg.add($_)})
-                            }
-                        }
-                    } else {
-                        Write-Verbose "Looking for $( $psPackage ) without specific version"
-                        If ( $ExcludeDependencies -eq $true ) {
-                            [void]@( Find-Package $psPackage -Source $packageSource.Name -ErrorAction Continue ).foreach({$pkg.add($_)})
-                        } else {
-                            [void]@( Find-Package $psPackage -IncludeDependencies -Source $packageSource.Name -ErrorAction Continue ).foreach({$pkg.add($_)})
-                        }
-                    }
+                    $findParams = @{ Name = $packageName; Source = $packageSource.Name; ErrorAction = "Continue" }
+                    If ( $isPinned ) { $findParams.RequiredVersion = $psPackage.version }
+                    If ( -not $ExcludeDependencies ) { $findParams.IncludeDependencies = $true }
+                    Write-Verbose "Looking for $( $packageName ) $( If ( $isPinned ) { "with version $( $psPackage.version )" } else { "without specific version" } )"
+                    $pkg = @( Find-Package @findParams )
 
                     $installedForScope = If ( $globalFlag -eq $true ) { $installedGlobalPackages } else { $installedLocalPackages }
 
                     $pkg | ForEach-Object {
 
                         $p = $_
-                        $installedPackageMatches = @( $installedForScope | Where-Object { $_.Id -eq $p.Name } )
+                        $installedVersions = @( $installedForScope | Where-Object { $_.Id -eq $p.Name } | ForEach-Object { "$( $_.Version )" } )
 
-                        If ( $installedPackageMatches.Count -gt 0 ) {
+                        If ( $installedVersions.Count -gt 0 ) {
 
                             If ( $isPinned -eq $true ) {
 
                                 # Exact version was explicitly requested -- only this exact version on disk
                                 # satisfies it. A newer sibling version installed for another package Id
                                 # purpose (e.g. a different PS edition) must not shadow this pinned install
-                                $exactMatch = @( $installedPackageMatches | Where-Object { $_.Version -eq $p.Version.ToString() } )
-                                If ( $exactMatch.Count -gt 0 ) {
-                                    Write-Log -Message "Package $( $p.Name ) $( $p.Version ) is already installed ($( If ( $globalFlag ) { 'global' } else { 'local' } )), skipping" -Severity VERBOSE
+                                If ( $installedVersions -contains $p.Version.ToString() ) {
+                                    Write-Log -Message "Package $( $p.Name ) $( $p.Version ) is already installed ($( $scopeText )), skipping" -Severity VERBOSE
                                     return
-                                } else {
-                                    Write-Log -Message "Package $( $p.Name ) $( $p.Version ) is pinned but not yet installed (other version(s) present: $( ( $installedPackageMatches.Version -join ', ' ) )), installing" -Severity VERBOSE
                                 }
+                                Write-Log -Message "Package $( $p.Name ) $( $p.Version ) is pinned but not yet installed (other version(s) present: $( $installedVersions -join ', ' )), installing" -Severity VERBOSE
 
                             } else {
 
-                                # Multiple copies can exist on disk (nuspec/zip reads), take the newest
-                                $alreadyInstalledPackage = $installedPackageMatches | Sort-Object { [version]( $_.Version -replace '[^0-9.]', '0' ) } -Descending | Select-Object -First 1
-
-                                If ( [version]( $alreadyInstalledPackage.Version -replace '[^0-9.]', '0' ) -ge [version]( $p.Version.ToString() -replace '[^0-9.]', '0' ) ) {
-                                    Write-Log -Message "Package $( $p.Name ) is already installed with version $( $alreadyInstalledPackage.Version ) ($( If ( $globalFlag ) { 'global' } else { 'local' } )), skipping" -Severity VERBOSE
+                                $sameOrNewer = @( $installedVersions | Where-Object { ( Compare-PackageVersion -Version $_ -Other $p.Version.ToString() ) -ge 0 } )
+                                If ( $sameOrNewer.Count -gt 0 ) {
+                                    Write-Log -Message "Package $( $p.Name ) is already installed with version $( $sameOrNewer[0] ) ($( $scopeText )), skipping" -Severity VERBOSE
                                     return
-                                } else {
-                                    Write-Log -Message "Package $( $p.Name ) is installed with an older version $( $alreadyInstalledPackage.Version ) than the available version $( $p.Version )" -Severity VERBOSE
                                 }
+                                Write-Log -Message "Package $( $p.Name ) is installed with an older version $( $installedVersions -join ', ' ) than the available version $( $p.Version )" -Severity VERBOSE
 
                             }
 
@@ -600,14 +483,20 @@ Function Install-Dependency {
 
                     $p = $_
 
-                    If ( $p.GlobalFlag -eq $true ) {
-                        Write-Log -message "Installing $( $p.Package.Name ) with version $( $p.Package.version ) from $( $p.Package.Source ) globally"
-                        Install-Package -Name $p.Name -Scope $psScope -Source $packageSource.Name -RequiredVersion $p.Version -SkipDependencies -Force | Out-Null
-                        $Script:installCount_g += 1
-                    } else {
-                        Write-Log -message "Installing $( $p.Name ) with version $( $p.version ) from $( $p.Package.Source ) locally"
-                        Install-Package -Name $p.Name -Scope $psScope -Source $packageSource.Name -RequiredVersion $p.Version -SkipDependencies -Force -Destination $LocalPackageFolder | Out-Null
-                        $Script:installCount_l += 1
+                    # One try per package: a failure is recorded and the remaining packages are still installed
+                    try {
+                        If ( $p.GlobalFlag -eq $true ) {
+                            Write-Log -message "Installing $( $p.Package.Name ) with version $( $p.Package.version ) from $( $p.Package.Source ) globally"
+                            Install-Package -Name $p.Name -Scope $psScope -Source $packageSource.Name -RequiredVersion $p.Version -SkipDependencies -Force -ErrorAction Stop | Out-Null
+                            $Script:installCount_g += 1
+                        } else {
+                            Write-Log -message "Installing $( $p.Name ) with version $( $p.version ) from $( $p.Package.Source ) locally"
+                            Install-Package -Name $p.Name -Scope $psScope -Source $packageSource.Name -RequiredVersion $p.Version -SkipDependencies -Force -Destination $LocalPackageFolder -ErrorAction Stop | Out-Null
+                            $Script:installCount_l += 1
+                        }
+                    } catch {
+                        Write-Log -Message "Cannot install package $( $p.Name ) $( $p.Version ): $( $_.Exception.Message )" -Severity WARNING
+                        [void]$failedInstalls.Add( "$( $p.Name ) $( $p.Version )" )
                     }
 
                     Write-Progress -Activity "Package installation in progress" -Status "$( [math]::Round($i/$pack.Count*100) )% Complete:" -PercentComplete ([math]::Round($i/$pack.Count*100))
@@ -619,7 +508,7 @@ Function Install-Dependency {
                 # extracted lib/ref/runtimes folders. Only touches LocalPackageFolder, never the
                 # global/machine package cache, which is shared state we should not clean up here.
                 If ( $KeepPackage -eq $false -and $Script:installCount_l -gt 0 ) {
-                    $nupkgFiles = @( Get-ChildItem -Path $LocalPackageFolder -Filter "*.nupkg" -Recurse -File -ErrorAction SilentlyContinue )
+                    $nupkgFiles = @( Get-ChildItem -Path $LocalPackageFolder -Filter "*.nupkg" -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notin $nupkgBefore } )
                     If ( $nupkgFiles.Count -gt 0 ) {
                         Write-Log -Message "Removing $( $nupkgFiles.Count ) .nupkg file(s) from '$( $LocalPackageFolder )' (use -KeepPackage to keep them)" -Severity VERBOSE
                         $nupkgFiles | ForEach-Object {
@@ -673,7 +562,8 @@ Function Install-Dependency {
 
             } catch {
 
-                Write-Log -Message "Cannot install local packages! $( $_.Exception.Message )" -Severity WARNING
+                Write-Log -Message "Cannot install packages! $( $_.Exception.Message )" -Severity WARNING
+                [void]$failedInstalls.Add( "packages ($( $_.Exception.Message ))" )
 
             }
 
@@ -699,6 +589,9 @@ Function Install-Dependency {
         Write-Log -Message "  $( $Script:installCount_l ) local packages installed into '$( $LocalPackageFolder )'" -Severity INFO
         Write-Log -Message "  $( $Script:installCount_g ) global packages installed" -Severity INFO
         Write-Log -Message "  $( $Script:installCount_m ) modules installed with scope '$( $psScope )'" -Severity INFO
+        If ( $failedInstalls.Count -gt 0 ) {
+            Write-Log -Message "  $( $failedInstalls.Count ) failed: $( $failedInstalls -join ', ' )" -Severity WARNING
+        }
 
 
         #-----------------------------------------------
@@ -711,14 +604,15 @@ Function Install-Dependency {
 
         Write-Log -Message "Logfile override: $( Get-LogfileOverride )"
 
-        If ( $KeepLogfile -eq $false -and $null -ne $getLogfile -and '' -ne $getLogfile ) {
-            Write-Log -Message "Changing logfile back to '$( $currentLogfile )'"
-            Set-Logfile -Path $currentLogfile
-        }
+        & $switchLogfileBack
 
         # Set explicitly verbose output back
         If ( $SuppressWarnings -ne $true -and $PSBoundParameters["Verbose"].IsPresent -eq $true -and $PSBoundParameters["Verbose"] -eq $True) {
             $VerbosePreference = $originalVerbosity
+        }
+
+        If ( $failedInstalls.Count -gt 0 ) {
+            throw "Install-Dependency could not install: $( $failedInstalls -join ', ' ). See the log for details."
         }
 
     }

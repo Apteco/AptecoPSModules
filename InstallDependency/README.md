@@ -14,15 +14,17 @@ Then the modules/packages will be installed on your machine:
 - Global packages will be installed in `%LOCALAPPDATA%\PackageManagement\NuGet\Packages` (requires an elevated/administrator session)
 - Local packages will be installed in the current folder. It will create a `.\lib` folder (configurable via `-LocalPackageFolder`) and puts all packages in there
 
-Sources for the modules are PowerShellGallery and for packages it is NuGet. But you can also use other or local repositories. You only have to choose one repository when executing this command, if more than one is registered.
+Sources for the modules are PowerShellGallery and for packages it is NuGet. But you can also use other or local repositories. When more than one is registered, it uses `PSGallery` for modules and `NuGet v2` for packages if present, otherwise the first one. It never prompts, so it also works in unattended runs.
 
 Before doing any of that, it calls `Get-PSEnvironment` (from the [`ImportDependency`](../ImportDependency) module) once to find out what's already installed. Anything already present at a current version is skipped; only what's missing or outdated is installed or updated.
 
 Before installing modules/packages, it will automatically scan for dependencies and will install them too, unless `-ExcludeDependencies` is used.
 
-When you don't have suitable repositories available, it will ask you to create them.
+When you don't have suitable repositories available, it registers the default `PSGallery` and the public NuGet v2 feed (`https://www.nuget.org/api/v2`) automatically.
 
-It will also automatically create a log file in the current folder named `dependencies_install.log` (via the [`WriteLog`](../WriteLog) module), unless a logfile override is already active in your session and `-KeepLogfile` is used.
+A module or package that fails to install does not stop the others. When anything failed, `Install-Dependency` throws at the end with the list of failed names (and logs the reasons), so a setup script can tell.
+
+It logs into `dependencies_install.log` in the current folder (via the [`WriteLog`](../WriteLog) module) and switches back to your own logfile at the end, also when it throws. Use `-KeepLogfile` to log into your own logfile instead.
 
 If you want to see more output in your console, just add the `-Verbose` flag to your command.
 
@@ -146,8 +148,9 @@ Parameter|Explanation
 `LocalPackage`|Array of NuGet packages to install in a subfolder of the current folder. Can be changed with `LocalPackageFolder`
 `LocalPackageFolder`|Folder name of the local package folder. Default is `lib`
 `ExcludeDependencies`|By default, dependencies are installed for every module/package. This can be deactivated with this switch
+`KeepPackage`|Keep the `.nupkg` files of this call in `LocalPackageFolder`. By default they are removed after install (their `.nuspec` stays). `.nupkg` files that were there before the call are never removed
 `SuppressWarnings`|Log warnings, but don't write them to the host
-`KeepLogfile`|Keep an already active logfile override rather than switching to `.\dependencies_install.log` for the duration of this call
+`KeepLogfile`|Keep logging into your own logfile rather than switching to `.\dependencies_install.log` for the duration of this call
 
 > PowerShellGet *scripts* (`Install-Script`/`Find-Script`) are intentionally not supported — use modules instead.
 
@@ -202,7 +205,7 @@ Downloads and extracts a single NuGet package directly from `nuget.org` without 
 Install-NuGetPackage -PackageId "Npgsql" -Version "4.1.12" -OutputDir "./lib"
 ```
 
-If `-Version` is omitted, the latest available version is resolved automatically. By default the downloaded `.nupkg` file is removed after extraction; use `-KeepPackage` to keep it.
+If `-Version` is omitted, the latest stable version is resolved automatically (pre-releases are skipped; pass `-Version` to install one). The output folder is created when missing. By default the downloaded `.nupkg` file is removed after extraction; use `-KeepPackage` to keep it. Dependencies are not resolved, use `Install-Dependency` for that.
 
 ## Install-VcRedist
 
@@ -212,7 +215,7 @@ Checks whether the Visual C++ Redistributable (x64) is installed (needed by Duck
 Install-VcRedist -Verbose
 ```
 
-By default this asks for confirmation before installing. For unattended/automated installs, skip the prompt with `-Force`:
+By default this asks for confirmation before installing. For unattended/automated installs (scheduled tasks, remote sessions), skip the prompt with `-Force`. The download uses `Invoke-WebRequest`, not BITS, so it also works without an interactive logon:
 
 ```PowerShell
 Install-VcRedist -Force

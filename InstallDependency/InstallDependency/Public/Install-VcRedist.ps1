@@ -43,7 +43,7 @@ Function Install-VcRedist {
         }
 
         Write-Verbose "Checking vcredist"
-        $status = Get-VcRedistStatus
+        $status = ( Get-PSEnvironment -SkipBackgroundCheck -SkipLocalPackageCheck ).VcRedist    # read live from the registry
 
         If ( $status.Installed -eq $true -and $status.Is64Bit -eq $true ) {
             Write-Verbose "vcredist x64 is already installed"
@@ -66,14 +66,17 @@ Function Install-VcRedist {
 
         $vcredistTargetFile = Join-Path -Path ( [System.Environment]::GetEnvironmentVariable("TMP") ) -ChildPath "vc_redist.x64.exe"
 
-        # Downloading with Bits as this package is windows only
-        Start-BitsTransfer -Destination $vcredistTargetFile -Source $DownloadUri
+        # Not BITS: it needs a logged-on interactive user, so it fails (0x800704DD) in remote sessions and
+        # scheduled tasks -- the unattended runs -Force is meant for.
+        # Without SilentlyContinue, Windows PowerShell 5.1 redraws the progress bar per chunk, which is very slow
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest -Uri $DownloadUri -OutFile $vcredistTargetFile -UseBasicParsing
 
         # Install/Update file quietly
         Start-Process -FilePath $vcredistTargetFile -ArgumentList "/install /q /norestart" -Verb RunAs -Wait
 
         Write-Verbose "vcredist installer finished, re-checking"
-        $status = Get-VcRedistStatus
+        $status = ( Get-PSEnvironment -SkipBackgroundCheck -SkipLocalPackageCheck ).VcRedist
 
         If ( $status.Installed -eq $true -and $status.Is64Bit -eq $true ) {
             Write-Verbose "vcredist x64 successfully installed"

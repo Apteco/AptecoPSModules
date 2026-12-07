@@ -46,15 +46,13 @@ public class LsaWrapper
         out IntPtr PolicyHandle
         );
 
-    [DllImport("advapi32.dll", SetLastError = true, PreserveSig = true)]
-    private static extern long LsaAddAccountRights(
+    // NTSTATUS and ULONG are 32-bit on Windows: declaring them as 64-bit long misaligns the stack in a 32-bit process
+    [DllImport("advapi32.dll", PreserveSig = true)]
+    private static extern uint LsaAddAccountRights(
         IntPtr PolicyHandle,
         IntPtr AccountSid,
         LSA_UNICODE_STRING[] UserRights,
-        long CountOfRights);
-
-    [DllImport("advapi32")]
-    public static extern void FreeSid(IntPtr pSid);
+        uint CountOfRights);
 
     [DllImport("advapi32.dll", CharSet = CharSet.Auto, SetLastError = true, PreserveSig = true)]
     private static extern bool LookupAccountName(
@@ -67,13 +65,10 @@ public class LsaWrapper
     private static extern bool IsValidSid(IntPtr pSid);
 
     [DllImport("advapi32.dll")]
-    private static extern long LsaClose(IntPtr ObjectHandle);
-
-    [DllImport("kernel32.dll")]
-    private static extern int GetLastError();
+    private static extern uint LsaClose(IntPtr ObjectHandle);
 
     [DllImport("advapi32.dll")]
-    private static extern long LsaNtStatusToWinError(long status);
+    private static extern uint LsaNtStatusToWinError(uint status);
 
     private enum LSA_AccessPolicy : long
     {
@@ -131,7 +126,8 @@ public class LsaWrapper
 
         if (!result)
         {
-            winErrorCode = GetLastError();
+            // P/Invoking kernel32 GetLastError is unreliable: the runtime may reset it in between, e.g. to 0 (= "granted")
+            winErrorCode = Marshal.GetLastWin32Error();
         }
         else
         {
@@ -171,14 +167,16 @@ public class LsaWrapper
                 userRights[0].Length = (UInt16) (privilegeName.Length*UnicodeEncoding.CharSize);
                 userRights[0].MaximumLength = (UInt16) ((privilegeName.Length + 1)*UnicodeEncoding.CharSize);
 
-                long res = LsaAddAccountRights(policyHandle, sid, userRights, 1);
+                uint res = LsaAddAccountRights(policyHandle, sid, userRights, 1);
                 winErrorCode = LsaNtStatusToWinError(res);
 
+                Marshal.FreeHGlobal(userRights[0].Buffer);
                 LsaClose(policyHandle);
             }
-            FreeSid(sid);
         }
 
+        // Allocated with AllocHGlobal above, so FreeHGlobal (not FreeSid), and also when the lookup failed
+        Marshal.FreeHGlobal(sid);
         return winErrorCode;
     }
 }
@@ -195,7 +193,8 @@ public class AddUserToLoginAsBatch
 
         if ( -not ( [System.Management.Automation.PSTypeName]'AddUserToLoginAsBatch' ).Type ) {
             try {
-                Add-Type -ErrorAction Stop -Language:CSharpVersion3 -TypeDefinition $CSharpCode
+                # No -Language: pwsh only knows "CSharp", and both editions compile this code with their default
+                Add-Type -ErrorAction Stop -TypeDefinition $CSharpCode
             } catch {
                 Write-Error "Failed to compile the LSA helper type: $( $_.Exception.Message )"
                 return

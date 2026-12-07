@@ -5,7 +5,7 @@
 RootModule = 'InstallDependency.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.3.14'
+ModuleVersion = '0.4.0'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -51,7 +51,7 @@ PowerShellVersion = '5.1'
 # Modules that must be imported into the global environment prior to importing this module
 RequiredModules = @(
     "WriteLog"
-    "ImportDependency"
+    @{ ModuleName = "ImportDependency"; ModuleVersion = "0.4.12" }   # 0.4.12: Get-PSEnvironment returns VcRedist live
 )
 
 # Assemblies that must be loaded prior to importing this module
@@ -114,6 +114,27 @@ PrivateData = @{
 
         # ReleaseNotes of this module
         ReleaseNotes = '
+0.4.0  Fixes from an audit of the whole module.
+       BREAKING: Install-Dependency now throws at the end when a module or package could not be installed,
+       with the list of names. Before, failures were only logged and still counted as installed, and one
+       failed module skipped all the modules after it. Now every item is tried, and the caller can tell.
+       -KeepLogfile did the opposite of its name: it replaced the caller''s logfile and never switched back.
+       Now it keeps the caller''s logfile; without it, the caller''s logfile and override flag are restored at
+       the end, also when the function throws (same rule as Import-Dependency).
+       Pre-release versions were compared as newer than their release (8.0.0-rc.2 > 8.0.0), so a release was
+       never installed over its preview, and some pre-release versions threw and aborted all package installs.
+       Versions are now compared like ImportDependency does.
+       Install-NuGetPackage works on Windows PowerShell 5.1 (Expand-Archive only accepts .zip there), creates
+       the output folder, and resolves "latest" to the newest stable version instead of a pre-release.
+       Grant-LogonAsBatchRight works on pwsh (removed -Language CSharpVersion3), reads the Win32 error
+       reliably, uses 32-bit types for 32-bit Windows values and frees its memory correctly.
+       Install-VcRedist downloads with Invoke-WebRequest instead of BITS, which fails in remote sessions and
+       scheduled tasks, and gets the vcredist status from ImportDependency (requires ImportDependency 0.4.12).
+       The module no longer repeats ImportDependency''s import work: no PSModulePath/PATH rewrite, no
+       background jobs and no pwsh process at every import (about 500 lines less).
+       A global-only install no longer creates a lib folder in the current folder. The .nupkg clean-up only
+       removes files of the current call, not ones kept by an earlier -KeepPackage run.
+       The tests no longer unregister the machine''s NuGet sources or change the PSGallery trust setting.
 0.3.14 Hardened dependency installation for pwsh on hosts where the only PackageManagement/PowerShellGet
        reachable on PSModulePath is the Windows PowerShell inbox 1.0.0.1 build. Loading that .NET Framework
        build in pwsh throws a TypeInitializationException in
