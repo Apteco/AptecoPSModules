@@ -1,0 +1,45 @@
+name: ConvertStrings Pester Tests
+
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - 'ConvertStrings/**.ps1'
+      - 'ConvertStrings/**.psm1'
+      - 'ConvertStrings/**.psd1'
+      - '.github/workflows/convertstrings.tests.yml'
+
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ windows-latest, ubuntu-latest ]
+        shell: [ pwsh ]
+        include:
+          - os: windows-latest
+            shell: powershell
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v5
+
+      # No PSGallery setup needed -- ConvertStrings has no module dependencies
+
+      - name: Run Pester Tests (powershell on ${{ matrix.os }})
+        if: matrix.shell == 'powershell'
+        env:
+          CI: true
+        shell: powershell
+        run: Invoke-Pester -Path ConvertStrings/Tests/ -Output Detailed -Passthru
+
+      - name: Run Pester Tests (pwsh on ${{ matrix.os }})
+        if: matrix.shell != 'powershell'
+        env:
+          CI: true
+        shell: pwsh
+        run: Invoke-Pester -Path ConvertStrings/Tests/ -Output Detailed -Passthru
