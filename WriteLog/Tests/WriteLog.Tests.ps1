@@ -378,7 +378,8 @@ Describe "Add-AdditionalLogfile / Remove-AdditionalLogfile / Get-AdditionalLog" 
     }
 
     It "Rejects an invalid path" {
-        { Add-AdditionalLogfile -Path "C:\bad|name.log" -ErrorAction SilentlyContinue } | Should -Throw
+        # NUL is invalid in paths on every OS (a pipe is legal on Linux)
+        { Add-AdditionalLogfile -Path "bad`0name.log" -ErrorAction SilentlyContinue } | Should -Throw
         Get-AdditionalLog | Should -BeNullOrEmpty
     }
 
