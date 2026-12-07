@@ -1,29 +1,19 @@
 BeforeAll {
     Import-Module "$PSScriptRoot/../InstallDependency" -Force
 
-    # Make sure the repository Install-Dependency expects (a trusted NuGet source) is
-    # registered, so its interactive "register/trust?" prompts never trigger in a
-    # non-interactive CI run. Some runners (observed on Windows PowerShell 5.1 on GitHub
-    # Actions) ship with a pre-registered NuGet source of their own that is not trusted;
-    # merely trying to flip it to Trusted can silently fail depending on the provider/
-    # environment, and Install-Dependency then keeps using that untrusted source rather
-    # than hitting the interactive trust prompt path, so genuinely existing packages stop
-    # resolving. Only touch the machine's package sources when the current state isn't
-    # already exactly what's needed (one trusted NuGet source) -- e.g. a dev machine that
-    # already has a trusted nuget.org source registered is left alone.
+    # Install-Dependency prefers the NuGet source named "NuGet v2" over any other one, and installs with
+    # -Force, so an untrusted source does not prompt. So the tests only need that source to exist: they add
+    # it when it is missing and remove it again in AfterAll. The machine's other sources (e.g. a private
+    # feed, or an untrusted source a CI runner ships with) and the PSGallery trust setting are left alone.
+    $script:addedNuGetSource = $false
     try {
-        $existingNuGetSources = @( Get-PackageSource -ProviderName NuGet -ErrorAction SilentlyContinue )
-        $alreadyGood = $existingNuGetSources.Count -eq 1 -and $existingNuGetSources[0].IsTrusted -eq $true
-        if (-not $alreadyGood) {
-            $existingNuGetSources | ForEach-Object {
-                Unregister-PackageSource -Name $_.Name -ProviderName NuGet -ErrorAction SilentlyContinue
-            }
+        if ( -not ( Get-PackageSource -ProviderName NuGet -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "NuGet v2" } ) ) {
             Register-PackageSource -Name "NuGet v2" -Location "https://www.nuget.org/api/v2" -ProviderName NuGet -Trusted -ErrorAction Stop | Out-Null
+            $script:addedNuGetSource = $true
         }
-    } catch { }
-    try {
-        Set-PSRepository -Name PSGallery -InstallationPolicy Trusted -ErrorAction Stop
-    } catch { }
+    } catch {
+        Write-Warning "Could not register the 'NuGet v2' test source: $( $_.Exception.Message )"
+    }
 
     # Builds a fake Get-PSEnvironment result. PackageManagement/PowerShellGet
     # are always set to "healthy" versions here: leaving them blank makes
@@ -199,6 +189,34 @@ Describe "Install-Dependency" {
             Should -Invoke -ModuleName InstallDependency Find-Module -ParameterFilter { $IncludeDependencies -eq $true }
         }
 
+        It "Updates a module whose installed version is a pre-release of the available version (regression: 2.0.0-preview3 compared as 2.0.3, newer than 2.0.0)" {
+            Mock -ModuleName InstallDependency Find-Module {
+                param($Name)
+                [PSCustomObject]@{ Name = $Name; Version = "2.0.0" }
+            }
+            Mock -ModuleName InstallDependency Get-PSEnvironment {
+                New-FakePSEnvironment -InstalledModules @( [PSCustomObject]@{ Name = "DemoModule"; Version = "2.0.0-preview3" } )
+            }
+
+            Install-Dependency -Module "DemoModule"
+
+            Should -Invoke -ModuleName InstallDependency Update-Module -Times 1 -ParameterFilter { $Name -eq "DemoModule" }
+        }
+
+        It "Still installs the other modules when one fails, then throws with the failed name (regression: failures were only logged, counted as installed, and one failure skipped all later modules)" {
+            Mock -ModuleName InstallDependency Find-Module {
+                param($Name)
+                [PSCustomObject]@{ Name = $Name; Version = [Version]"2.0.0" }
+            }
+            Mock -ModuleName InstallDependency Install-Module {
+                if ( $Name -eq "BrokenModule" ) { throw "boom" }
+            }
+
+            { Install-Dependency -Module "BrokenModule", "GoodModule" } | Should -Throw "*BrokenModule*"
+
+            Should -Invoke -ModuleName InstallDependency Install-Module -Times 1 -ParameterFilter { $Name -eq "GoodModule" }
+        }
+
         It "Skips dependency resolution when -ExcludeDependencies is set" {
             Mock -ModuleName InstallDependency Find-Module {
                 param($Name)
@@ -289,6 +307,13 @@ Describe "Install-Dependency" {
             { Install-Dependency -GlobalPackage "definitely-nonexistent-package-installdependency-tests" -LocalPackageFolder $script:testLocalFolder } | Should -Not -Throw
         }
 
+        It "Neither creates the local package folder nor returns output for a global-only install (regression: it created .\lib, e.g. in C:\Windows\System32, and returned the folder object)" {
+            $output = Install-Dependency -GlobalPackage "definitely-nonexistent-package-installdependency-tests" -LocalPackageFolder $script:testLocalFolder
+
+            $output | Should -BeNullOrEmpty
+            Test-Path $script:testLocalFolder | Should -BeFalse
+        }
+
         It "Keeps a PSCustomObject package entry intact instead of stringifying it (regression: -GlobalPackage was typed [String[]])" {
             $verboseOutput = Install-Dependency `
                 -GlobalPackage ( [PSCustomObject]@{ name = "definitely-nonexistent-package-installdependency-tests"; version = "1.2.3" } ) `
@@ -328,6 +353,38 @@ Describe "Install-Dependency" {
 
     }
 
+    Context "Logfile (regression: -KeepLogfile replaced the caller's logfile and never switched back, and a throw skipped switching back)" {
+
+        BeforeEach {
+            $script:callerLogfile = Join-Path $script:testWorkDir "caller.log"
+            Set-Logfile -Path $script:callerLogfile
+        }
+
+        It "Keeps logging into the caller's logfile with -KeepLogfile" {
+            Install-Dependency -KeepLogfile
+
+            Get-Logfile | Should -Be $script:callerLogfile
+            Get-Content -Path $script:callerLogfile -Raw | Should -Match "There is no module to install"
+            Test-Path (Join-Path $script:testWorkDir "dependencies_install.log") | Should -BeFalse
+        }
+
+        It "Logs into dependencies_install.log and switches back to the caller's logfile without -KeepLogfile" {
+            Install-Dependency
+
+            Get-Logfile | Should -Be $script:callerLogfile
+            Get-Content -Path (Join-Path $script:testWorkDir "dependencies_install.log") -Raw | Should -Match "There is no module to install"
+        }
+
+        It "Switches back to the caller's logfile when it throws" {
+            Mock -ModuleName InstallDependency Get-PreferredPackageSource { }    # no usable package source
+
+            { Install-Dependency -LocalPackage "SomePackage" -LocalPackageFolder $script:testLocalFolder } | Should -Throw "*No usable*"
+
+            Get-Logfile | Should -Be $script:callerLogfile
+        }
+
+    }
+
     Context "KeepPackage switch (regression: Install-Package -Destination leaves the raw .nupkg as a sibling of the extracted lib/ref/runtimes folders, which broke Import-Dependency's loader)" {
 
         It "Removes the .nupkg file from LocalPackageFolder after a real install by default" {
@@ -356,6 +413,17 @@ Describe "Install-Dependency" {
             Test-Path $preExistingNupkg | Should -BeTrue
         }
 
+        It "Keeps .nupkg files that were already in LocalPackageFolder when it installs another package (regression: the clean-up removed every .nupkg, also ones kept by an earlier -KeepPackage run)" {
+            New-Item -Path $script:testLocalFolder -ItemType Directory -Force | Out-Null
+            $keptNupkg = Join-Path $script:testLocalFolder "SomeOther.1.0.0.nupkg"
+            Set-Content -Path $keptNupkg -Value "placeholder"
+
+            Install-Dependency -LocalPackage "Newtonsoft.Json" -LocalPackageFolder $script:testLocalFolder -ExcludeDependencies
+
+            Test-Path $keptNupkg | Should -BeTrue
+            @( Get-ChildItem -Path $script:testLocalFolder -Filter "*.nupkg" -Recurse -File ).Count | Should -Be 1
+        }
+
         It "Leaves a .nuspec behind when removing the .nupkg, so the package stays discoverable by Get-LocalPackage (regression: deleting the .nupkg outright removed the package's only metadata source, so Import-Dependency stopped finding it entirely)" {
             Install-Dependency -LocalPackage "Newtonsoft.Json" -LocalPackageFolder $script:testLocalFolder -ExcludeDependencies
 
@@ -382,6 +450,7 @@ Describe "Install-NuGetPackage" {
         Mock -ModuleName InstallDependency Invoke-WebRequest { }
         Mock -ModuleName InstallDependency Expand-Archive    { }
         Mock -ModuleName InstallDependency Remove-Item       { }
+        Mock -ModuleName InstallDependency Move-Item         { }
     }
 
     AfterEach {
@@ -395,6 +464,16 @@ Describe "Install-NuGetPackage" {
 
         Should -Invoke -ModuleName InstallDependency Invoke-RestMethod -Times 1
         Should -Invoke -ModuleName InstallDependency Invoke-WebRequest -ParameterFilter { $Uri -like "*demopackage.2.0.0.nupkg" }
+    }
+
+    It "Resolves the latest stable version, not a newer pre-release (regression: the last index entry can be e.g. 2.0.0-rc.1)" {
+        Mock -ModuleName InstallDependency Invoke-RestMethod {
+            [PSCustomObject]@{ versions = @("1.0.0", "1.1.0", "2.0.0-rc.1") }
+        }
+
+        Install-NuGetPackage -PackageId "DemoPackage" -OutputDir $script:testOutputDir
+
+        Should -Invoke -ModuleName InstallDependency Invoke-WebRequest -ParameterFilter { $Uri -like "*demopackage.1.1.0.nupkg" }
     }
 
     It "Uses the specified version when provided and skips version lookup" {
@@ -414,6 +493,7 @@ Describe "Install-NuGetPackage" {
         Install-NuGetPackage -PackageId "DemoPackage" -Version "1.5.0" -OutputDir $script:testOutputDir -KeepPackage
 
         Should -Invoke -ModuleName InstallDependency Remove-Item -Times 0
+        Should -Invoke -ModuleName InstallDependency Move-Item -Times 1 -ParameterFilter { $Destination -like "*demopackage.1.5.0.nupkg" }
     }
 
     It "Returns the path to the extracted package" {
@@ -431,101 +511,170 @@ Describe "Install-NuGetPackage" {
 
 }
 
+Describe "Install-NuGetPackage without mocked extraction" {
+    # Regression: Expand-Archive on Windows PowerShell 5.1 only accepts the .zip extension, so every .nupkg
+    # failed there -- the mocked tests above could not see that. Only the download is mocked here: it copies
+    # a small local zip, so this runs offline.
+
+    BeforeEach {
+        $script:testOutputDir = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath "InstallDependencyTests_$( [guid]::NewGuid() )"
+        $source = Join-Path -Path $script:testOutputDir -ChildPath "source"
+        New-Item -Path $source -ItemType Directory -Force | Out-Null
+        Set-Content -Path (Join-Path $source "demopackage.nuspec") -Value "<package />"
+        $script:testPackageZip = Join-Path -Path $script:testOutputDir -ChildPath "source.zip"
+        Compress-Archive -Path (Join-Path $source "*") -DestinationPath $script:testPackageZip
+
+        # Not created here: Install-NuGetPackage has to create it
+        $script:testLibDir = Join-Path -Path $script:testOutputDir -ChildPath "lib"
+
+        Mock -ModuleName InstallDependency Invoke-WebRequest { Copy-Item -Path $script:testPackageZip -Destination $OutFile }
+    }
+
+    AfterEach {
+        if (Test-Path $script:testOutputDir) {
+            Remove-Item $script:testOutputDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "Extracts the package into an output folder that did not exist yet and removes the download" {
+        $result = Install-NuGetPackage -PackageId "DemoPackage" -Version "1.5.0" -OutputDir $script:testLibDir
+
+        Test-Path (Join-Path $result "demopackage.nuspec") | Should -BeTrue
+        @( Get-ChildItem -Path $script:testLibDir -File ).Count | Should -Be 0
+    }
+
+    It "Keeps the download as .nupkg with -KeepPackage" {
+        Install-NuGetPackage -PackageId "DemoPackage" -Version "1.5.0" -OutputDir $script:testLibDir -KeepPackage
+
+        Test-Path (Join-Path $script:testLibDir "demopackage.1.5.0.nupkg") | Should -BeTrue
+    }
+
+}
+
 Describe "Install-VcRedist" -Skip:([System.Environment]::OSVersion.Platform -ne 'Win32NT') {
     # Install-VcRedist itself short-circuits to "return $true" on non-Windows before ever touching
-    # Get-VcRedistStatus/Request-Choice/Start-BitsTransfer/Start-Process (vcredist is a Windows-only
+    # Get-PSEnvironment/Request-Choice/Invoke-WebRequest/Start-Process (vcredist is a Windows-only
     # concept), so none of the mocked behaviour below is reachable off Windows. [System.Environment]::
     # OSVersion.Platform is used over $IsWindows because $IsWindows does not exist in Windows
     # PowerShell 5.1 (Desktop edition only defines it from PS 6+).
 
+    BeforeAll {
+        # The vcredist status comes from ImportDependency's Get-PSEnvironment, which reads it live
+        function New-FakeVcRedistEnvironment {
+            param([bool]$Installed)
+            [PSCustomObject]@{ VcRedist = [PSCustomObject]@{ Installed = $Installed; Is64Bit = $Installed; Versions = $null } }
+        }
+    }
+
     BeforeEach {
-        Mock -ModuleName InstallDependency Start-BitsTransfer { }
+        Mock -ModuleName InstallDependency Invoke-WebRequest { }
         Mock -ModuleName InstallDependency Start-Process     { }
     }
 
     It "Returns true without installing when already installed" {
-        Mock -ModuleName InstallDependency Get-VcRedistStatus {
-            [PSCustomObject]@{ Installed = $true; Is64Bit = $true; Versions = @{} }
-        }
+        Mock -ModuleName InstallDependency Get-PSEnvironment { New-FakeVcRedistEnvironment -Installed $true }
 
         Install-VcRedist -Force | Should -BeTrue
 
-        Should -Invoke -ModuleName InstallDependency Start-BitsTransfer -Times 0
+        Should -Invoke -ModuleName InstallDependency Invoke-WebRequest -Times 0
         Should -Invoke -ModuleName InstallDependency Start-Process -Times 0
     }
 
     It "Installs when missing and -Force is used, skipping the prompt" {
         $script:vcRedistCheckCount = 0
-        Mock -ModuleName InstallDependency Get-VcRedistStatus {
+        Mock -ModuleName InstallDependency Get-PSEnvironment {
             $script:vcRedistCheckCount++
-            if ($script:vcRedistCheckCount -eq 1) {
-                [PSCustomObject]@{ Installed = $false; Is64Bit = $false; Versions = $null }
-            } else {
-                [PSCustomObject]@{ Installed = $true; Is64Bit = $true; Versions = @{} }
-            }
+            New-FakeVcRedistEnvironment -Installed ( $script:vcRedistCheckCount -gt 1 )
         }
 
         Install-VcRedist -Force | Should -BeTrue
 
-        Should -Invoke -ModuleName InstallDependency Start-BitsTransfer -Times 1
+        Should -Invoke -ModuleName InstallDependency Invoke-WebRequest -Times 1
         Should -Invoke -ModuleName InstallDependency Start-Process -Times 1 -ParameterFilter { $ArgumentList -eq "/install /q /norestart" }
     }
 
     It "Prompts and skips the install when the user declines" {
-        Mock -ModuleName InstallDependency Get-VcRedistStatus {
-            [PSCustomObject]@{ Installed = $false; Is64Bit = $false; Versions = $null }
-        }
+        Mock -ModuleName InstallDependency Get-PSEnvironment { New-FakeVcRedistEnvironment -Installed $false }
         Mock -ModuleName InstallDependency Request-Choice { 2 } # "No"
 
         Install-VcRedist | Should -BeFalse
 
         Should -Invoke -ModuleName InstallDependency Request-Choice -Times 1
-        Should -Invoke -ModuleName InstallDependency Start-BitsTransfer -Times 0
+        Should -Invoke -ModuleName InstallDependency Invoke-WebRequest -Times 0
     }
 
     It "Prompts and installs when the user accepts" {
         $script:vcRedistCheckCount = 0
-        Mock -ModuleName InstallDependency Get-VcRedistStatus {
+        Mock -ModuleName InstallDependency Get-PSEnvironment {
             $script:vcRedistCheckCount++
-            if ($script:vcRedistCheckCount -eq 1) {
-                [PSCustomObject]@{ Installed = $false; Is64Bit = $false; Versions = $null }
-            } else {
-                [PSCustomObject]@{ Installed = $true; Is64Bit = $true; Versions = @{} }
-            }
+            New-FakeVcRedistEnvironment -Installed ( $script:vcRedistCheckCount -gt 1 )
         }
         Mock -ModuleName InstallDependency Request-Choice { 1 } # "Yes"
 
         Install-VcRedist | Should -BeTrue
 
-        Should -Invoke -ModuleName InstallDependency Start-BitsTransfer -Times 1
+        Should -Invoke -ModuleName InstallDependency Invoke-WebRequest -Times 1
     }
 
     It "Returns false when the re-check after installing still shows it missing" {
-        Mock -ModuleName InstallDependency Get-VcRedistStatus {
-            [PSCustomObject]@{ Installed = $false; Is64Bit = $false; Versions = $null }
-        }
+        Mock -ModuleName InstallDependency Get-PSEnvironment { New-FakeVcRedistEnvironment -Installed $false }
 
         Install-VcRedist -Force | Should -BeFalse
     }
 
-    It "Downloads from the provided -DownloadUri" {
+    It "Downloads from the provided -DownloadUri without BITS (regression: BITS fails in remote sessions and scheduled tasks)" {
         $script:vcRedistCheckCount = 0
-        Mock -ModuleName InstallDependency Get-VcRedistStatus {
+        Mock -ModuleName InstallDependency Get-PSEnvironment {
             $script:vcRedistCheckCount++
-            if ($script:vcRedistCheckCount -eq 1) {
-                [PSCustomObject]@{ Installed = $false; Is64Bit = $false; Versions = $null }
-            } else {
-                [PSCustomObject]@{ Installed = $true; Is64Bit = $true; Versions = @{} }
-            }
+            New-FakeVcRedistEnvironment -Installed ( $script:vcRedistCheckCount -gt 1 )
         }
 
         Install-VcRedist -Force -DownloadUri "https://example.com/vc_redist.x64.exe"
 
-        Should -Invoke -ModuleName InstallDependency Start-BitsTransfer -ParameterFilter { $Source -eq "https://example.com/vc_redist.x64.exe" }
+        Should -Invoke -ModuleName InstallDependency Invoke-WebRequest -ParameterFilter { $Uri -eq "https://example.com/vc_redist.x64.exe" }
+    }
+
+}
+
+Describe "Grant-LogonAsBatchRight" -Skip:([System.Environment]::OSVersion.Platform -ne 'Win32NT') {
+
+    It "Compiles its native helper and reports the lookup error for an unknown account (regression: -Language CSharpVersion3 failed on pwsh, and kernel32 GetLastError could report 0, which means granted)" {
+        # An account that does not exist fails in LookupAccountName, before any policy is opened or changed,
+        # so this is safe to run, elevated or not
+        Grant-LogonAsBatchRight -UserName "definitely-nonexistent-user-installdependency-tests" -ErrorVariable grantErrors -ErrorAction SilentlyContinue
+
+        $grantErrors.Count | Should -Be 1
+        "$( $grantErrors[0] )" | Should -Match "Win32 error code 1332"    # ERROR_NONE_MAPPED
+    }
+
+}
+
+Describe "Compare-PackageVersion" {
+    # Regression: versions were compared as [version]($v -replace '[^0-9.]', '0'), which made 8.0.0-rc.2
+    # newer than 8.0.0 and threw for 1.0.0-alpha.1.2
+
+    It "<Version> compared to <Other> is <Expected>" -ForEach @(
+        @{ Version = "8.0.0-rc.2";      Other = "8.0.0";       Expected = -1 }
+        @{ Version = "8.0.0";           Other = "8.0.0-rc.2";  Expected = 1 }
+        @{ Version = "2.0.0-preview3";  Other = "2.0.0";       Expected = -1 }
+        @{ Version = "1.0.0-alpha.1.2"; Other = "1.0.0";       Expected = -1 }
+        @{ Version = "1.0.0-rc.2";      Other = "1.0.0-rc.1";  Expected = 1 }
+        @{ Version = "1.0";             Other = "1.0.0";       Expected = 0 }
+        @{ Version = "13.0.3";          Other = "13.0.10";     Expected = -1 }
+        @{ Version = "999.999.999";     Other = "13.0.3";      Expected = 1 }
+        @{ Version = "1.2.3+build5";    Other = "1.2.3";       Expected = 0 }
+    ) {
+        InModuleScope InstallDependency -Parameters $_ {
+            param($Version, $Other, $Expected)
+            Compare-PackageVersion -Version $Version -Other $Other | Should -Be $Expected
+        }
     }
 
 }
 
 AfterAll {
+    if ( $script:addedNuGetSource ) {
+        Unregister-PackageSource -Name "NuGet v2" -ProviderName NuGet -ErrorAction SilentlyContinue
+    }
     Remove-Module "InstallDependency" -Force -ErrorAction SilentlyContinue
 }
