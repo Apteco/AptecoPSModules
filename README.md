@@ -43,6 +43,14 @@ Name|Type|Description
 -|-|-
 IncrementalExtract|Module|Inspect, append and cut increments of FastStats Designer incremental extracts - e.g. remove the newest increments to extract them again, keep a rolling window of the latest increments or append delimited files as new increments, without a full re-extract
 
+## Scripts in this repository
+
+These scripts are not published on PowerShell Gallery. Copy the folder or download it from GitHub.
+
+Name|Type|Description
+-|-|-
+[Sql2Salesforce](Sql2Salesforce/)|Script|Load data from SQL Server into multiple configurable Salesforce objects (Account, Contact, custom objects, ...) via the Salesforce Bulk API v2, based on SqlPipeline and the AptecoPSFramework SalesforceSC plugin
+
 # Installation / Update
 
 If you want to install an module just do it like
@@ -448,3 +456,6 @@ Get-SslCertificate -Url "https://www.apteco.de"
 Get-SHA256Thumbprint -Url "https://www.apteco.de"
 ```
 
+## Sql2Salesforce
+
+`Invoke-Sql2SalesforceUpload.ps1` reads data from SQL Server with [SqlPipeline](SqlPipeline/) and uploads it via the Salesforce Bulk API v2 into several configurable Salesforce objects, using [AptecoPSFramework](https://github.com/Apteco/AptecoPSFramework) with the [SalesforceSC plugin](https://github.com/Apteco/AptecoPSFramework_SalesforceSC) for authentication and upload. Lookups from external ids to Salesforce ids are resolved, so related objects like `OpportunityContactRole` can be loaded as well. Setup and configuration are described (in German) in the [Sql2Salesforce README](Sql2Salesforce/README.md).

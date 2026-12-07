@@ -4,10 +4,10 @@ Function Start-EnvironmentBackgroundJob {
     .SYNOPSIS
         Kicks off the background jobs that scan for installed modules and global NuGet packages.
     .DESCRIPTION
-        Sets $Script:backgroundJobs to a fresh set of jobs. Called once at module import time, and
-        again by Update-BackgroundJob whenever there are no jobs in flight, so repeated
-        Get-PSEnvironment calls (without -SkipBackgroundCheck) reflect newly installed
-        modules/packages instead of silently returning whatever was cached at import time.
+        Sets $Script:backgroundJobs to a fresh set of jobs. Called by Update-BackgroundJob whenever
+        there are no jobs in flight, so repeated Get-PSEnvironment calls (without -SkipBackgroundCheck)
+        reflect newly installed modules/packages. Not started at import: only Get-PSEnvironment and
+        Import-Dependency -GlobalPackage need the results, and the scan takes seconds.
     #>
 
     [CmdletBinding()]

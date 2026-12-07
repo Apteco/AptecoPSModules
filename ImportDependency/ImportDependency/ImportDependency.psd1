@@ -5,7 +5,7 @@
 RootModule = 'ImportDependency.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.4.21'
+ModuleVersion = '0.4.23'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -122,6 +122,24 @@ PrivateData = @{
         ReleaseNotes = '
 Full changelog: https://github.com/Apteco/AptecoPSModules/blob/main/ImportDependency/CHANGELOG.md
 
+0.4.23 Fixed -KeepLogfile replacing the caller''s logfile with dependencies_import.log for good; it now keeps
+       it, and without the switch the caller''s logfile (and its override flag) is restored afterwards.
+       Fixed pwsh loading the lib/ stub ("not supported on this platform") of packages like
+       Microsoft.Data.SqlClient: the platform-specific build in runtimes/<rid>/lib is now loaded instead,
+       runtimes/<rid>/native only gets the native loader, and Linux/macOS also look in "unix". ref/
+       (compile-only stubs) is no longer loaded. Fixed Get-PwshPath returning nothing on Linux/macOS.
+       Import-Dependency only waits for the module/NuGet cache scan when -GlobalPackage is used, and the
+       module no longer starts that scan, a pwsh process and two module scans at import (seconds per run).
+       Native DLLs on Windows PowerShell load with LoadLibraryEx (dependencies from the DLL''s own folder)
+       and only retry while the file is locked, instead of ~18s for errors that never go away.
+       Requested packages that are missing or fail to load are now logged as warnings. Pre-release
+       versions no longer win over their release, and long pre-release tags no longer throw.
+       Get-LocalPackage reads each cached package once and always closes the .nupkg. Added net472, net46,
+       net452, net451, netcoreapp3.1 and netcoreapp3.0 to the framework order. Get-TemporaryPath works on
+       macOS, Get-PythonPath no longer runs Get-PSEnvironment, CurrentRuntime is net48 on Windows PowerShell
+0.4.22 Fixed Import-Dependency aborting at a package whose runtimes folder has nothing for the current
+       platform (e.g. System.Threading 4.3.0, which only ships runtimes/aot): every later package was left
+       unloaded. Such a package now only skips its runtime part, and it is not counted as a runtime failure
 0.4.21 Added Register-AssemblyRedirect and Import-Dependency -RedirectAssemblies: a compiled AssemblyResolve
        handler so Windows PowerShell tolerates packages built against differing versions of a shared
        assembly (e.g. System.Memory), replacing the scriptblock handler examples that could crash with a

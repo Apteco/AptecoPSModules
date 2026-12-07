@@ -12,10 +12,8 @@ function Update-BackgroundJob {
     param()
 
     If ( $Script:backgroundJobs.Count -eq 0 ) {
-        # No jobs in flight -- either this is the first call and the import-time jobs already
-        # finished and were consumed by an earlier call, or nothing was ever started. Either way,
-        # kick off a fresh scan so repeated calls actually reflect current state (e.g. a package
-        # that was installed after this module was imported) instead of silently going stale.
+        # No jobs in flight -- kick off a fresh scan, so repeated calls reflect the current state
+        # (e.g. a package that was installed after this module was imported) instead of going stale.
         Start-EnvironmentBackgroundJob
     }
 
@@ -42,7 +40,8 @@ function Update-BackgroundJob {
 
                     $Script:installedModules = $results | Group-Object Name, PathEdition | ForEach-Object {
                         # Get the latest version for each module/edition combination
-                        $_.Group | where-Object { $_.Version -ne "Unknown" } | Sort-Object { [version]($_.Version -replace '[^0-9.]', '0') } -Descending | Select-Object -First 1
+                        # Same order as Select-CompatiblePackage: base version, then a release before its pre-releases
+                        $_.Group | where-Object { $_.Version -ne "Unknown" } | Sort-Object { ( $_.Version -split '[-+]' )[0] -as [version] }, { $_.Version -notmatch '-' } -Descending | Select-Object -First 1
                     } | Sort-Object PathEdition, Name
 
                 }

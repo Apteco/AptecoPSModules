@@ -24,7 +24,8 @@ Function Select-CompatiblePackage {
             # whichever native DLL happens to load first silently wins every later implicit P/Invoke
             # lookup, even calls coming from the other managed assembly. So exactly one version per Id
             # is selected here, before anything gets loaded.
-            $ordered = $group | Sort-Object { [version]( $_.Version -replace '[^0-9.]', '0' ) } -Descending
+            # Base version first (an unparsable one sorts last instead of throwing), then a release before its pre-releases
+            $ordered = $group | Sort-Object { ( $_.Version -split '[-+]' )[0] -as [version] }, { $_.Version -notmatch '-' } -Descending
 
             # Get-BestFrameworkPath throws (rather than writing a non-terminating error) when no
             # folder matches, so -ErrorAction SilentlyContinue alone would not stop it from

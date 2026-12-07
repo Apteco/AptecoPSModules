@@ -27,6 +27,26 @@ Describe "Get-TemporaryPath" {
         $result | Should -BeOfType [string]
     }
 
+    It "Has no trailing separator, like `$Env:TMP" {
+        Get-TemporaryPath | Should -Not -Match '[\\/]$'
+    }
+
+}
+
+
+# ---------------------------------------------------------------------------
+Describe "Get-PwshPath" {
+# ---------------------------------------------------------------------------
+
+    It "Returns the first pwsh on the PATH, on every OS" {
+        $pwsh = Get-Command -CommandType Application -Name "pwsh" -ErrorAction SilentlyContinue | Select-Object -First 1
+        If ( $null -eq $pwsh ) {
+            Get-PwshPath | Should -BeNullOrEmpty
+        } else {
+            Get-PwshPath | Should -Be $pwsh.Source
+        }
+    }
+
 }
 
 
@@ -200,6 +220,47 @@ Describe "Get-LocalPackage" {
         }
     }
 
+    Context "A NuGet cache folder with both a .nuspec and a .nupkg" {
+
+        BeforeAll {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+            $script:bothPkgDir = Join-Path ([System.IO.Path]::GetTempPath()) "pester_importdep_both_$(Get-Random)"
+            New-Item -ItemType Directory -Path $script:bothPkgDir | Out-Null
+            $nuspec = Join-Path $script:bothPkgDir "BothPkg.nuspec"
+            @"
+<?xml version="1.0" encoding="utf-8"?>
+<package><metadata><id>BothPkg</id><version>1.0.0</version><description>X</description><authors>Y</authors></metadata></package>
+"@ | Set-Content -Path $nuspec -Encoding UTF8
+            $zip = [System.IO.Compression.ZipFile]::Open((Join-Path $script:bothPkgDir "BothPkg.1.0.0.nupkg"), "Create")
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $nuspec, "BothPkg.nuspec") | Out-Null
+            $zip.Dispose()
+
+            # A .nupkg without a .nuspec inside must still be closed after reading
+            $script:emptyZipDir = Join-Path ([System.IO.Path]::GetTempPath()) "pester_importdep_emptyzip_$(Get-Random)"
+            New-Item -ItemType Directory -Path $script:emptyZipDir | Out-Null
+            $script:emptyZip = Join-Path $script:emptyZipDir "Empty.1.0.0.nupkg"
+            [System.IO.Compression.ZipFile]::Open($script:emptyZip, "Create").Dispose()
+        }
+
+        AfterAll {
+            Remove-Item -Path $script:bothPkgDir, $script:emptyZipDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+        It "Returns the package once, read from the .nuspec" {
+            $result = @( Get-LocalPackage -NugetRoot $script:bothPkgDir )
+            $result.Count | Should -Be 1
+            $result[0].Source | Should -Be "nuspec"
+        }
+
+        It "Closes a .nupkg that has no .nuspec inside" {
+            @( Get-LocalPackage -NugetRoot $script:emptyZipDir ).Count | Should -Be 0
+            # Deleting fails while the zip is still open
+            { Remove-Item -Path $script:emptyZip -ErrorAction Stop } | Should -Not -Throw
+        }
+
+    }
+
 }
 
 
@@ -259,6 +320,15 @@ Describe "Get-PSEnvironment" {
     It "RuntimePreference is a non-empty string" {
         $result = Get-PSEnvironment -SkipBackgroundCheck -SkipLocalPackageCheck
         $result.RuntimePreference | Should -Not -BeNullOrEmpty
+    }
+
+    It "CurrentRuntime is net48 on Windows PowerShell and netX.Y on pwsh" {
+        $result = Get-PSEnvironment -SkipBackgroundCheck -SkipLocalPackageCheck
+        If ( $PSVersionTable.PSEdition -eq "Desktop" ) {
+            $result.CurrentRuntime | Should -Be "net48"
+        } else {
+            $result.CurrentRuntime | Should -Match '^net\d+\.\d+$'
+        }
     }
 
     It "FrameworkPreference is a non-empty string" {
@@ -336,8 +406,98 @@ Describe "Import-Dependency" {
         { Import-Dependency -LoadWholePackageFolder -LocalPackageFolder $missingLib } | Should -Not -Throw
     }
 
-    It "Accepts a KeepLogfile switch without throwing" {
-        { Import-Dependency -KeepLogfile } | Should -Not -Throw
+    Context "Logfile handling" {
+
+        BeforeAll {
+            $script:originalLogfile = Get-Logfile -WarningAction SilentlyContinue
+            $script:callerLogfile = Join-Path ([System.IO.Path]::GetTempPath()) "pester_caller_$(Get-Random).log"
+        }
+
+        AfterAll {
+            If ( $script:originalLogfile ) { Set-Logfile -Path $script:originalLogfile }
+            Remove-Item -Path $script:callerLogfile -Force -ErrorAction SilentlyContinue
+        }
+
+        It "Keeps the caller's logfile with -KeepLogfile (regression: it was replaced by dependencies_import.log for good)" {
+            Set-Logfile -Path $script:callerLogfile
+            Import-Dependency -KeepLogfile
+            Get-Logfile | Should -Be $script:callerLogfile
+        }
+
+        It "Switches back to the caller's logfile without -KeepLogfile" {
+            Set-Logfile -Path $script:callerLogfile
+            Import-Dependency
+            Get-Logfile | Should -Be $script:callerLogfile
+        }
+
+    }
+
+    It "Warns about a requested local package that is not in the folder" {
+        $emptyLib = Join-Path ([System.IO.Path]::GetTempPath()) "empty_lib_$(Get-Random)"
+        New-Item -ItemType Directory -Path $emptyLib | Out-Null
+        $missing = "MissingPkg_$(Get-Random)"
+        $warnings = Import-Dependency -LocalPackage $missing -LocalPackageFolder $emptyLib 3>&1 | ForEach-Object { "$_" }
+        $warnings | Where-Object { $_ -like "*'$missing'*not found*" } | Should -Not -BeNullOrEmpty
+        Remove-Item $emptyLib -Recurse -Force
+    }
+
+    Context "Which managed assemblies get loaded" {
+
+        BeforeAll {
+            $script:pickLib = Join-Path ([System.IO.Path]::GetTempPath()) "pester_picklib_$(Get-Random)"
+            $rid = InModuleScope ImportDependency { $Script:runtimePreference[0] }
+
+            # Compiles a class into <PackageRoot>/<SubFolder>/<Name>.dll, in the running edition so it loads there
+            function script:New-TestAssembly {
+                param($PackageRoot, $SubFolder, $TypeName)
+                $dir = Join-Path $PackageRoot $SubFolder
+                New-Item -ItemType Directory -Path $dir -Force | Out-Null
+                Add-Type -TypeDefinition "public static class $( $TypeName ) { public static int Answer() { return 42; } }" `
+                         -OutputAssembly (Join-Path $dir "$( $TypeName ).dll") -OutputType Library
+            }
+            function script:New-TestNuspec {
+                param($PackageRoot, $Id)
+                @"
+<?xml version="1.0" encoding="utf-8"?>
+<package><metadata><id>$( $Id )</id><version>1.0.0</version><description>X</description><authors>Y</authors></metadata></package>
+"@ | Set-Content -Path (Join-Path $PackageRoot "$( $Id ).nuspec") -Encoding UTF8
+            }
+
+            # ref/ holds compile-time stubs, lib/ the code that runs
+            $script:refType = "PesterRefOnly$(Get-Random)"
+            $script:libType = "PesterLibReal$(Get-Random)"
+            $refPkg = Join-Path $script:pickLib "RefAndLib.1.0.0"
+            New-TestAssembly -PackageRoot $refPkg -SubFolder "ref/netstandard2.0" -TypeName $script:refType
+            New-TestAssembly -PackageRoot $refPkg -SubFolder "lib/netstandard2.0" -TypeName $script:libType
+            New-TestNuspec -PackageRoot $refPkg -Id "RefAndLib"
+
+            # lib/ is only a "not supported on this platform" stub, the real code is in runtimes/<rid>/lib
+            $script:stubType = "PesterPlatformStub$(Get-Random)"
+            $script:ridType = "PesterPlatformReal$(Get-Random)"
+            $ridPkg = Join-Path $script:pickLib "PlatformSpecific.1.0.0"
+            New-TestAssembly -PackageRoot $ridPkg -SubFolder "lib/netstandard2.0" -TypeName $script:stubType
+            New-TestAssembly -PackageRoot $ridPkg -SubFolder "runtimes/$( $rid )/lib/netstandard2.0" -TypeName $script:ridType
+            New-TestNuspec -PackageRoot $ridPkg -Id "PlatformSpecific"
+
+            Import-Dependency -LocalPackage "RefAndLib", "PlatformSpecific" -LocalPackageFolder $script:pickLib
+        }
+
+        AfterAll {
+            # Loaded assemblies stay locked by the process, so the cleanup may not remove everything
+            Remove-Item -Path $script:pickLib -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+        It "Loads lib/, not the compile-only ref/" {
+            ( $script:libType -as [type] ) | Should -Not -BeNullOrEmpty
+            ( $script:refType -as [type] ) | Should -BeNullOrEmpty
+        }
+
+        It "Loads the platform-specific build from runtimes/<rid>/lib instead of the lib/ stub" {
+            ( $script:ridType -as [type] ) | Should -Not -BeNullOrEmpty
+            ( Invoke-Expression "[$( $script:ridType )]::Answer()" ) | Should -Be 42
+            ( $script:stubType -as [type] ) | Should -BeNullOrEmpty
+        }
+
     }
 
     It "Does not load excluded modules (WriteLog and ImportDependency are skipped)" {
@@ -351,6 +511,54 @@ Describe "Import-Dependency" {
         New-Item -ItemType Directory -Path $emptyLib | Out-Null
         { Import-Dependency -LocalPackageFolder $emptyLib -LoadWholePackageFolder } | Should -Not -Throw
         Remove-Item $emptyLib -Recurse -Force
+    }
+
+    Context "A package whose runtimes folder has no folder for the current platform" {
+
+        BeforeAll {
+            # Mirrors System.Threading 4.3.0: its runtimes/ folder only contains "aot" (no win-*, linux-*
+            # or osx-* subfolder), so Get-BestRuntimePath throws for every platform. That throw used to
+            # abort the whole load loop, leaving every later package unloaded.
+            $script:aotLib = Join-Path ([System.IO.Path]::GetTempPath()) "pester_aotlib_$(Get-Random)"
+
+            $aotPkg = Join-Path $script:aotLib "AaaAotOnly.1.0.0"
+            New-Item -ItemType Directory -Path (Join-Path $aotPkg "runtimes/aot/lib/netcore50") -Force | Out-Null
+            Set-Content -Path (Join-Path $aotPkg "runtimes/aot/lib/netcore50/x.dll") -Value "not a real assembly"
+            @"
+<?xml version="1.0" encoding="utf-8"?>
+<package><metadata><id>AaaAotOnly</id><version>1.0.0</version><description>X</description><authors>Y</authors></metadata></package>
+"@ | Set-Content -Path (Join-Path $aotPkg "AaaAotOnly.nuspec") -Encoding UTF8
+
+            # A real, loadable assembly in a package that sorts after the aot-only one. It is compiled in
+            # the running edition, so it loads in Windows PowerShell and pwsh alike.
+            $script:afterTypeName = "PesterAfterAot$(Get-Random)"
+            $afterPkg = Join-Path $script:aotLib "ZzzAfterAot.1.0.0"
+            $afterLibDir = Join-Path $afterPkg "lib/netstandard2.0"
+            New-Item -ItemType Directory -Path $afterLibDir -Force | Out-Null
+            Add-Type -TypeDefinition "public static class $( $script:afterTypeName ) { public static int Answer() { return 42; } }" `
+                     -OutputAssembly (Join-Path $afterLibDir "ZzzAfterAot.dll") -OutputType Library
+            @"
+<?xml version="1.0" encoding="utf-8"?>
+<package><metadata><id>ZzzAfterAot</id><version>1.0.0</version><description>X</description><authors>Y</authors></metadata></package>
+"@ | Set-Content -Path (Join-Path $afterPkg "ZzzAfterAot.nuspec") -Encoding UTF8
+        }
+
+        AfterAll {
+            # The loaded assembly stays locked by the process, so the cleanup may not remove everything
+            Remove-Item -Path $script:aotLib -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+        It "Does not throw and still loads the packages after it" {
+            { Import-Dependency -LocalPackageFolder $script:aotLib -LoadWholePackageFolder } | Should -Not -Throw
+            ( $script:afterTypeName -as [type] ) | Should -Not -BeNullOrEmpty
+            ( Invoke-Expression "[$( $script:afterTypeName )]::Answer()" ) | Should -Be 42
+        }
+
+        It "Does not count the missing platform runtime as a runtime failure" {
+            $out = Import-Dependency -LocalPackageFolder $script:aotLib -LoadWholePackageFolder -Verbose 4>&1 | ForEach-Object { "$_" }
+            $out | Where-Object { $_ -match "Runtime failed: \d+" } | Should -Match "Runtime failed: 0$"
+        }
+
     }
 
 }
@@ -465,6 +673,74 @@ Describe "Select-CompatiblePackage" {
             $result = @( Select-CompatiblePackage -Package @( $OldPkg, $NewPkg, $OtherPkg ) )
             $result.Count | Should -Be 2
             ( $result.Id | Sort-Object -Unique ) | Should -Be @( "DualPkg", "OtherPkg" )
+        }
+    }
+
+    It "Prefers a release over its pre-release, and does not choke on a long pre-release tag" {
+        # Packages without a lib folder count as compatible, so only the version decides
+        $packages = @( "1.0.0-beta.1", "1.0.0", "8.0.0-preview.7.23375.6", "0.9.0" ) | ForEach-Object {
+            [PSCustomObject]@{ Id = "PrePkg"; Version = $_; Path = $script:dualDir }
+        }
+        InModuleScope ImportDependency -Parameters @{ Packages = $packages } {
+            ( Select-CompatiblePackage -Package $Packages -ErrorAction Stop ).Version | Should -Be "8.0.0-preview.7.23375.6"
+            ( Select-CompatiblePackage -Package @( $Packages | Where-Object { $_.Version -notlike "8*" } ) -ErrorAction Stop ).Version | Should -Be "1.0.0"
+        }
+    }
+
+}
+
+
+# ---------------------------------------------------------------------------
+Describe "Get-BestManagedPath and Get-BestRuntimePath" {
+# ---------------------------------------------------------------------------
+
+    BeforeAll {
+        $script:pathPkg = Join-Path ([System.IO.Path]::GetTempPath()) "pester_paths_$(Get-Random)"
+        $script:rid = InModuleScope ImportDependency { $Script:runtimePreference[0] }
+        $script:bestTfm = InModuleScope ImportDependency { $Script:frameworkPreference[0] }
+        $script:worstTfm = InModuleScope ImportDependency { $Script:frameworkPreference[-1] }
+        $script:nativeExt = InModuleScope ImportDependency { switch ( $Script:os ) { "Windows" { "dll" } "MacOS" { "dylib" } default { "so" } } }
+
+        function script:New-TestFile {
+            param($RelativePath)
+            $path = Join-Path $script:pathPkg $RelativePath
+            New-Item -ItemType Directory -Path ( Split-Path $path -Parent ) -Force | Out-Null
+            Set-Content -Path $path -Value "x"
+        }
+    }
+
+    AfterEach {
+        Remove-Item -Path $script:pathPkg -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It "Takes runtimes/<rid>/lib over lib/ for the same framework" {
+        New-TestFile "lib/netstandard2.0/A.dll"
+        New-TestFile "runtimes/$( $script:rid )/lib/netstandard2.0/A.dll"
+        InModuleScope ImportDependency -Parameters @{ Root = $script:pathPkg } {
+            Get-BestManagedPath -PackageRoot $Root | Should -Match 'runtimes[\\/].+[\\/]lib[\\/]netstandard2\.0$'
+        }
+    }
+
+    It "Keeps lib/ when it has the better framework match" {
+        New-TestFile "lib/$( $script:bestTfm )/A.dll"
+        New-TestFile "runtimes/$( $script:rid )/lib/$( $script:worstTfm )/A.dll"
+        InModuleScope ImportDependency -Parameters @{ Root = $script:pathPkg } {
+            Get-BestManagedPath -PackageRoot $Root | Should -Be ( Join-Path $Root "lib/$( $Script:frameworkPreference[0] )" | Get-Item ).FullName
+        }
+    }
+
+    It "Returns nothing for a lib/ with only NuGet's _._ placeholder" {
+        New-TestFile "lib/netstandard2.0/_._"
+        InModuleScope ImportDependency -Parameters @{ Root = $script:pathPkg } {
+            Get-BestManagedPath -PackageRoot $Root | Should -BeNullOrEmpty
+        }
+    }
+
+    It "Returns the native folder, not a managed one under runtimes/<rid>/lib" {
+        New-TestFile "runtimes/$( $script:rid )/lib/netstandard2.0/Managed.dll"
+        New-TestFile "runtimes/$( $script:rid )/native/native.$( $script:nativeExt )"
+        InModuleScope ImportDependency -Parameters @{ Root = $script:pathPkg } {
+            Get-BestRuntimePath -PackageRoot $Root | Should -Match '[\\/]native$'
         }
     }
 

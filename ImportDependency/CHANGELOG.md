@@ -4,6 +4,57 @@ All notable changes to the `ImportDependency` module. The `.psd1`'s `ReleaseNote
 most recent entries (PowerShell Gallery caps that field at 10600 characters) — this file is the
 full history.
 
+## 0.4.23
+Fixes from an audit of the whole module.
+
+- **`-KeepLogfile`** did the opposite of its name: it replaced the caller's logfile with
+  `.\dependencies_import.log` and never switched back. Now it keeps the caller's logfile. Without the
+  switch, the function still logs into `dependencies_import.log` and restores the caller's logfile and
+  its override flag afterwards.
+- **Platform-specific managed builds** (`runtimes/<rid>/lib/<tfm>`) were never loaded on pwsh. The
+  `lib/` copy was loaded instead, which for packages like Microsoft.Data.SqlClient or System.IO.Ports
+  is only a stub that throws "not supported on this platform". The new `Get-BestManagedPath` picks the
+  platform-specific build unless `lib/` has a better framework match. `Get-BestRuntimePath` now only
+  returns native folders, and Linux/macOS also look in `runtimes/unix`.
+- **`ref/` is no longer loaded.** It only holds compile-time stubs; `Get-BestReferencePath` was removed.
+- **`Get-PwshPath`** returned nothing on Linux (typo `which pwse`) and macOS. It is now the first `pwsh`
+  on the PATH on every OS, which also removes a `pwsh` process (with profile) started at every import.
+- **Speed:** `Import-Dependency` only waits for the scan of installed modules and the NuGet cache when
+  `-GlobalPackage` is used, and that scan no longer starts at import. Measured before: 3.1 s import and
+  1.1-1.6 s per `Import-Dependency -Module` call on a dev machine. The unused import-time PackageManagement,
+  PowerShellGet and VcRedist checks are gone (`Get-PSEnvironment` checks those live).
+- **Native DLLs on Windows PowerShell** load with `LoadLibraryEx(LOAD_WITH_ALTERED_SEARCH_PATH)`, so a
+  DLL's dependencies are found in its own folder, and the error code is read right after the call. The
+  retry (from 0.4.18/0.4.19) now only happens for errors 5, 32 and 33 (file locked, e.g. by a virus
+  scanner); a wrong architecture or a missing dependency used to cost ~18 s per file. The loader type is
+  now `ImportDependency.NativeLoader`, compiled once per process.
+- **Warnings** (respecting `-SuppressWarnings`) for requested local/global packages that are not found,
+  packages whose assemblies cannot be loaded, and native libraries that fail on pwsh. An assembly that
+  fails to load because one of the same name is already in the process (e.g. System.* in pwsh) now counts
+  as loaded, and a `lib/` with only NuGet's `_._` placeholder is no longer counted as failed.
+- **Version order** in `Select-CompatiblePackage` and the module scan: `1.0.0-beta.1` sorted above `1.0.0`,
+  and tags like `8.0.0-preview.7.23375.6` threw. Now base version first, then release before pre-release.
+- **`Get-LocalPackage`** read each package of the NuGet cache twice (`.nuspec` and `.nupkg`) and left a
+  `.nupkg` open (locked) when it had no `.nuspec` inside.
+- **Framework order:** added `net472`, `net46`, `net452`, `net451` (Windows PowerShell) and
+  `netcoreapp3.1`, `netcoreapp3.0` (pwsh).
+- `Get-TemporaryPath` uses `[System.IO.Path]::GetTempPath()` (it returned `$null` on macOS),
+  `Get-PythonPath` no longer runs `Get-PSEnvironment` and also finds Python on macOS, and
+  `CurrentRuntime` is `net48` instead of `net4.0` on Windows PowerShell.
+- Removed dead code: the "Runtime possibly loaded" counter, the no-op verbose save/restore, unused
+  module variables and commented-out code.
+
+## 0.4.22
+Fixed `Import-Dependency` aborting at a package whose `runtimes/` folder has no subfolder for the
+current platform, e.g. `System.Threading` 4.3.0, which only ships `runtimes/aot`. `Get-BestRuntimePath`
+throws in that case, and the call passed `-ErrorAction SilentlyContinue`, which does not stop a `throw`.
+So the whole call failed with "No compatible assembly found in ...\System.Threading.4.3.0 for runtime
+win-x64,win-x86,win", and every later package was left unloaded. The call is now wrapped in try/catch:
+such a package only skips its runtime part (its `lib/` part is loaded as before), the reason is written
+with `Write-Verbose`, and it is not counted as a runtime failure. `Get-BestRuntimePath` also no longer
+lets its fallback for runtime ids other than `win*`/`linux*`/`osx*` throw or overwrite a runtime it
+already found.
+
 ## 0.4.21
 Added `Register-AssemblyRedirect` and `Import-Dependency -RedirectAssemblies`. Windows PowerShell
 (.NET Framework) has no app.config for `<bindingRedirect>`s, so packages built against slightly

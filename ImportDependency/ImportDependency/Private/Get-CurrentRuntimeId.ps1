@@ -11,11 +11,10 @@ function Get-CurrentRuntimeId {
     param()
 
     $ver = [System.Environment]::Version
-    if ($IsWindows) {
-        # Detect classic .NET Framework if PowerShell is Windows PowerShell (not Core)
-        if ($PSVersionTable.PSEdition -eq 'Desktop') {
-            return "net$($ver.Major)$($ver.Minor)"   # e.g. net48
-        }
+    # Windows PowerShell ($IsWindows does not exist there). .NET Framework 4.x always reports 4.0.30319, and
+    # Windows PowerShell 5.1 runs on 4.8 -- the same assumption as the module's framework preference
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        return "net48"
     }
     # PowerShell 7+ runs on .NET (Core) – map major.minor to netX.Y
     return "net$($ver.Major).$($ver.Minor)"        # e.g. net6.0
