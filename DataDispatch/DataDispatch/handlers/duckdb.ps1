@@ -33,12 +33,18 @@ Set-StrictMode -Version Latest
 # ------------------------------------------------------------
 # DuckDB.NET via ImportDependency laden
 # ------------------------------------------------------------
+$libDir = Join-Path $ScriptDir 'lib'
 try {
     Import-Module ImportDependency -ErrorAction Stop
-    $duckDbDll = Import-Dependency -Name 'DuckDB.NET.Data' -ErrorAction Stop
-    Add-Type -Path $duckDbDll -ErrorAction Stop
+    # Lädt alle Pakete aus lib\ (DuckDB.NET.Data.Full samt Abhängigkeiten und nativer duckdb-Bibliothek)
+    if ($null -eq ('DuckDB.NET.Data.DuckDBConnection' -as [type])) {
+        Import-Dependency -LoadWholePackageFolder -LocalPackageFolder $libDir -SuppressWarnings
+    }
+    if ($null -eq ('DuckDB.NET.Data.DuckDBConnection' -as [type])) {
+        throw "DuckDB.NET.Data.DuckDBConnection nicht gefunden in '$libDir'"
+    }
 } catch {
-    throw "DuckDB.NET konnte nicht geladen werden. Bitte ImportDependency und DuckDB.NET.Data installieren. Fehler: $($_.Exception.Message)"
+    throw "DuckDB.NET konnte nicht geladen werden. Bitte ImportDependency installieren und DuckDB.NET.Data.Full nach '$libDir' installieren. Fehler: $($_.Exception.Message)"
 }
 
 # ------------------------------------------------------------
