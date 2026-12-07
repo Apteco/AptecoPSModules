@@ -12,15 +12,16 @@ Function Add-AdditionalLogfile {
     Begin {
         
         # Testing the path
-        If ( ( Test-Path -Path Path -IsValid ) -eq $false ) {
+        If ( ( Test-Path -Path $Path -IsValid ) -eq $false ) {
             Write-Error -Message "The path '$( $Path )' is invalid."
             throw "The path '$( $Path )' is invalid."
         }
 
-        # If Name is empty, use the filename from the path
+        # If Name is empty, use the first free Textfile_<n>, so a removed entry cannot cause duplicate names
         If ( [String]::IsNullOrWhiteSpace( $Name ) ) {
-            $textfilesPresent = @( $Script:additionalLogs | Where-Object { $_.Type -eq "textfile" } ).Count
-            $Name = "Textfile_$( $textfilesPresent + 1 )"
+            $i = 1
+            while ( @( $Script:additionalLogs.Name ) -contains "Textfile_$( $i )" ) { $i++ }
+            $Name = "Textfile_$( $i )"
         }
 
     }

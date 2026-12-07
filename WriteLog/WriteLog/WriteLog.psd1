@@ -5,7 +5,7 @@
 RootModule = 'WriteLog.psm1'
 
 # Die Versionsnummer dieses Moduls
-ModuleVersion = '0.10.4'
+ModuleVersion = '0.10.5'
 
 # Unterstützte PSEditions
 # CompatiblePSEditions = @()
@@ -149,6 +149,14 @@ PrivateData = @{
 
         # 'ReleaseNotes' des Moduls
         ReleaseNotes = '
+0.10.5 Fix: Resize-Logfile -All/-Path no longer errors on a logfile that was not written yet
+       Fix: Resize-Logfile writes its temp file next to the log and replaces it in one move (no window without a logfile)
+       Fix: Module import on MacOS (temp path now via [System.IO.Path]::GetTempPath())
+       Fix: Writing into a missing folder or without permission fails at once instead of retrying up to 30 seconds
+       Fix: Add-AdditionalLogfile now really validates the path
+       Fix: Auto-generated names (Textfile_n/Database_n) no longer repeat after a removal
+       Performance: PROCRAM/PROCCPU only read when the log format or a database target uses them (Write-Log about 2x faster)
+       Removed dead code
 0.10.4 Feature: Added Add-AdditionalDatabase to fan log entries out to a database via a caller-supplied -Writer scriptblock,
                 keeping WriteLog itself free of any database dependency. Handled in the "database" case of the
                 additional log type switch in Write-Log, previously a TODO

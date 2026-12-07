@@ -260,6 +260,23 @@ Describe "Write-Log" {
         }
     }
 
+    It "Fails fast instead of retrying when the folder does not exist" {
+        Set-Logfile -Path (Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath "$([guid]::NewGuid())/x.log")
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        { Write-Log -Message "x" -WriteToHostToo $false -WarningAction SilentlyContinue } | Should -Throw
+        $sw.Elapsed.TotalSeconds | Should -BeLessThan 1
+    }
+
+    It "Writes PROCRAM and PROCCPU when the format asks for them" {
+        Set-LogFormat -Format "PROCRAM`tPROCCPU`tMESSAGE"
+        try {
+            Write-Log -Message "stats" -WriteToHostToo $false
+            Get-Content -Path $script:testLogfile | Should -Match "^[\d.,]+`t[\d.,]+`tstats$"
+        } finally {
+            Set-LogFormat -Format "TIMESTAMP`tPROCESSID`tSEVERITY`tMESSAGE"
+        }
+    }
+
     It "UtcTimestamp switch uses a UTC timestamp" {
         # Capture the local time and UTC time around the write
         $before = [datetime]::UtcNow.AddSeconds(-2)
@@ -348,6 +365,21 @@ Describe "Add-AdditionalLogfile / Remove-AdditionalLogfile / Get-AdditionalLog" 
         $logs = Get-AdditionalLog
         $logs[0].Name | Should -Be "Textfile_1"
         $logs[1].Name | Should -Be "Textfile_2"
+    }
+
+    It "Does not reuse a taken name after a removal" {
+        Add-AdditionalLogfile -Path $script:addLog1
+        Add-AdditionalLogfile -Path $script:addLog2
+        Remove-AdditionalLogfile -Name "Textfile_1"
+        Add-AdditionalLogfile -Path $script:addLog1
+        $names = @( (Get-AdditionalLog).Name )
+        $names.Count | Should -Be 2
+        @( $names | Select-Object -Unique ).Count | Should -Be 2
+    }
+
+    It "Rejects an invalid path" {
+        { Add-AdditionalLogfile -Path "C:\bad|name.log" -ErrorAction SilentlyContinue } | Should -Throw
+        Get-AdditionalLog | Should -BeNullOrEmpty
     }
 
 }
@@ -458,6 +490,14 @@ Describe "Resize-Logfile" {
         1..5 | ForEach-Object { Write-Log -Message "Entry $_" }
         Resize-Logfile -RowsToKeep 3
         Test-Path $script:testLogfile | Should -BeTrue
+    }
+
+    It "-All skips additional logfiles that were not written yet" {
+        Write-Log -Message "Main only" -WriteToHostToo $false
+        $missing = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath "$([guid]::NewGuid()).log"
+        Add-AdditionalLogfile -Path $missing   # registered after the write, so the file does not exist
+        { Resize-Logfile -RowsToKeep 5 -All -ErrorAction Stop } | Should -Not -Throw
+        Test-Path $missing | Should -BeFalse
     }
 
 }

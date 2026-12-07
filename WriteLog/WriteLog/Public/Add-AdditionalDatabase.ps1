@@ -50,10 +50,11 @@ Function Add-AdditionalDatabase {
 
     Process {
 
-        # If Name is empty, auto-generate one
+        # If Name is empty, use the first free Database_<n>, so a removed entry cannot cause duplicate names
         If ( [String]::IsNullOrWhiteSpace( $Name ) ) {
-            $databasesPresent = @( $Script:additionalLogs | Where-Object { $_.Type -eq "database" } ).Count
-            $Name = "Database_$( $databasesPresent + 1 )"
+            $i = 1
+            while ( @( $Script:additionalLogs.Name ) -contains "Database_$( $i )" ) { $i++ }
+            $Name = "Database_$( $i )"
         }
 
         $Script:additionalLogs.Add( [PSCustomObject]@{

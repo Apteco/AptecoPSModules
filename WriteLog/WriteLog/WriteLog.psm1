@@ -102,15 +102,6 @@ Export-ModuleMember -Function $Public.Basename
 # SET SOME VARIABLES ONLY VISIBLE TO MODULE AND FUNCTIONS
 #-----------------------------------------------
 
-New-Variable -Name logfile -Value $null -Scope Script -Force
-New-Variable -Name processId -Value $null -Scope Script -Force
-New-Variable -Name logfileOverride  -Value $null -Scope Script -Force
-New-Variable -Name processIdOverride  -Value $null -Scope Script -Force
-New-Variable -Name valueStore -Value $null -Scope Script -Force
-New-Variable -Name defaultOutputFormat -Value $null -Scope Script -Force
-New-Variable -Name defaultTimestampFormat -Value $null -Scope Script -Force
-New-Variable -Name additionalLogs -Value $null -Scope Script -Force
-
 # This will be overridden later
 $Script:processId = [guid]::NewGuid().ToString()
 
@@ -118,12 +109,8 @@ $Script:processId = [guid]::NewGuid().ToString()
 $Script:defaultTimestampFormat = "yyyyMMddHHmmss" #"yyyy-MM-dd HH:mm:ss.fff"
 $Script:defaultOutputFormat = "TIMESTAMP`tPROCESSID`tSEVERITY`tMESSAGE"
 
-# Find out the temporary directory
-# TODO Support for MacOS
-$tmpdir = Get-TemporaryPath
-$f = Join-Path -Path $tmpdir -ChildPath "$( $Script:processId ).tmp"
-$fAbsolute = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($f)
-$Script:logfile = $fAbsolute
+# Default logfile in the temporary directory (GetTempPath works on Windows, Linux and MacOS)
+$Script:logfile = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath "$( $Script:processId ).tmp"
 
 # This will be changed with the first override
 $Script:logfileOverride = $false
