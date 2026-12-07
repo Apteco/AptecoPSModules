@@ -190,8 +190,7 @@ Write-Verbose "Define internal module variables"
 # Define the variables
 #New-Variable -Name execPath -Value $null -Scope Script -Force              # Path of the calling script
 New-Variable -Name psVersion -Value $null -Scope Script -Force              # PowerShell version being used
-New-Variable -Name psEdition -Value $null -Scope Script -Force              # Edition of PowerShell (e.g., Desktop, Core)
-New-Variable -Name platform -Value $null -Scope Script -Force               # Platform type (e.g., Windows, Linux, macOS)
+New-Variable -Name powerShellEdition -Value $null -Scope Script -Force      # Edition of PowerShell (e.g., Desktop, Core)
 New-Variable -Name frameworkPreference -Value $null -Scope Script -Force    # Preferred .NET framework version
 New-Variable -Name runtimePreference -Value $null -Scope Script -Force      # Preferred OS native framework version
 New-Variable -Name isCore -Value $null -Scope Script -Force                 # Indicates if PowerShell Core is being used (True/False)
@@ -204,9 +203,6 @@ New-Variable -Name is64BitOS -Value $null -Scope Script -Force              # In
 New-Variable -Name is64BitProcess -Value $null -Scope Script -Force         # Indicates if the process is 64-bit (True/False)
 New-Variable -Name executingUser -Value $null -Scope Script -Force          # User executing the script
 New-Variable -Name isElevated -Value $null -Scope Script -Force             # Indicates if the script is running with elevated privileges (True/False)
-New-Variable -Name packageManagement -Value $null -Scope Script -Force      # Package management system in use (e.g., NuGet, APT)
-New-Variable -Name powerShellGet -Value $null -Scope Script -Force          # Version of PowerShellGet module
-New-Variable -Name vcredist -Value $null -Scope Script -Force               # Indicates if Visual C++ Redistributable is installed (True/False)
 New-Variable -Name installedModules -Value $null -Scope Script -Force               # Caches all installed PowerShell modules
 New-Variable -Name backgroundJobs -Value $null -Scope Script -Force               # Hidden variable to store background jobs
 New-Variable -Name installedGlobalPackages -Value $null -Scope Script -Force               # Caches all installed NuGet Global Packages
@@ -217,7 +213,6 @@ $Script:isCore = $preCheckisCore
 $Script:os = $preCheckOs
 $Script:psVersion = $PSVersionTable.PSVersion.ToString()
 $Script:powerShellEdition = $PSVersionTable.PSEdition # Need to write that out because psedition is reserved
-$Script:platform = $PSVersionTable.Platform
 $Script:is64BitOS = [System.Environment]::Is64BitOperatingSystem
 $Script:is64BitProcess = [System.Environment]::Is64BitProcess
 # Only informational, so it must never stop the module from loading. Get-ExecutionPolicy fails when
@@ -248,20 +243,12 @@ try {
 
 Write-Verbose "Checking more details about PS Core"
 
-# Check if pscore is installed
-$pwshCommand = Get-Command -commandType Application -Name "pwsh*"
+# Check if pscore is installed. The first pwsh on the PATH is the one a plain "pwsh" call starts, on every OS
+$pwshCommand = @( Get-Command -CommandType Application -Name "pwsh" -ErrorAction SilentlyContinue )
 If ( $pwshCommand.Count -gt 0 ) {
     $Script:defaultPsCoreVersion = $pwshCommand[0].Version
+    $Script:defaultPsCorePath = $pwshCommand[0].Source
     $Script:isCoreInstalled = $true
-    if ($Script:os -eq "Windows") {
-        # For Windows
-        $Script:defaultPsCorePath = ( get-command -name "pwsh*" -CommandType Application | where-object { $_.Source.replace("\pwsh.exe","") -eq ( pwsh { $pshome } ) } ).Source
-    } elseif ( $Script:os -eq "Linux" ) {
-        # For Linux
-        If ( $null -ne (which pwse) ) {
-            $Script:defaultPsCorePath = (which pwse)
-        }
-    }
 } else {
     $Script:isCoreInstalled = $false
 }
@@ -428,21 +415,14 @@ If ( $Script:isCore -eq $True ) {
     }
 
     # Finally netcore/netstandard fall‑back
-    $Script:frameworkPreference += 'netcoreapp2.1','netcoreapp2.0','netstandard2.1','netstandard2.0','netstandard1.5','netstandard1.3','netstandard1.1','netstandard1.0'
+    $Script:frameworkPreference += 'netcoreapp3.1','netcoreapp3.0','netcoreapp2.1','netcoreapp2.0','netstandard2.1','netstandard2.0','netstandard1.5','netstandard1.3','netstandard1.1','netstandard1.0'
 
 }
 
 # Then add .NET Framework folders for Desktop PowerShell, it could be a try to load them
 
-# Desktop PowerShell can load any net4x up to the installed version
-$maxFramework = switch ($ver.Major) {
-    4 { "net48" }   # most common Windows PowerShell 5.1 runs on .NET 4.8
-    default { "net48" }
-}
-
-# Add net4x folders descending from the max version
-$net4x = @('net48','net471','net47','net462','net461','net45','net40')
-$Script:frameworkPreference += $net4x[($net4x.IndexOf($maxFramework))..($net4x.Count-1)]
+# Windows PowerShell 5.1 runs on .NET 4.8, which can load any net4x build
+$Script:frameworkPreference += 'net48','net472','net471','net47','net462','net461','net46','net452','net451','net45','net40'
 
 # Just the fallback for up to .NET 4.8
 if ( $Script:powerShellEdition -eq 'Desktop' ) {
@@ -469,32 +449,9 @@ if ($Script:os -eq "Windows") {
     $Script:isElevated = -not [String]::IsNullOrEmpty($env:SUDO_USER)
 }
 
-Write-Verbose "Checking PackageManagement and PowerShellGet versions"
-
-# Initial snapshot at import time. Get-PSEnvironment re-checks this live on every call via
-# Get-LatestModuleVersion rather than reading this cached value, since PackageManagement/
-# PowerShellGet can be installed/updated after this module was imported.
-$Script:packageManagement = Get-LatestModuleVersion -Name "PackageManagement"
-$Script:powerShellGet = Get-LatestModuleVersion -Name "PowerShellGet"
-
-
-Write-Verbose "Add background jobs to work out the installed modules and packages"
-
-# Extracted into Start-EnvironmentBackgroundJob (Private) so Update-BackgroundJob can also call it
-# to re-scan on demand, instead of only ever running once at import time.
-Start-EnvironmentBackgroundJob
-
-
-#-----------------------------------------------
-# CHECKING VCREDIST
-#-----------------------------------------------
-
-Write-Verbose "Checking VCRedist"
-
-# Initial snapshot at import time. Get-PSEnvironment re-checks this live on every call via
-# Get-VcRedistStatus rather than reading this cached value, since vcredist can be installed
-# after this module was imported (e.g. via InstallDependency's Install-VcRedist).
-$Script:vcredist = Get-VcRedistStatus
+# PackageManagement, PowerShellGet and VcRedist are checked live by Get-PSEnvironment, and the scan for
+# installed modules and global packages starts on first use (Update-BackgroundJob): none of it is needed
+# to load dependencies, and it costs seconds at every import.
 
 
 #-----------------------------------------------

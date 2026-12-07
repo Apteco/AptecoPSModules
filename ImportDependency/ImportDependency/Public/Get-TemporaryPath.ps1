@@ -3,7 +3,7 @@ Function Get-TemporaryPath {
 
     <#
     .SYNOPSIS
-        Returns the path to the system's temporary directory, cross-platform.
+        Returns the path to the system's temporary directory, cross-platform, without a trailing separator.
     #>
 
     [CmdletBinding()]
@@ -11,23 +11,8 @@ Function Get-TemporaryPath {
 
     process {
 
-        $tmpdir = $null
-        If ( $IsLinux -eq $True ) {
-        
-            If ( $null -ne $env:TMPDIR ) {
-                $tmpdir = $env:TMPDIR
-            } elseif ( (Test-Path -Path "/tmp") -eq $True ) {
-                $tmpdir = "/tmp"
-            } else {
-                $tmpdir = "./"
-            }
-
-        } else {
-            # IsWindows
-            $tmpdir = $Env:tmp
-        }
-
-        return $tmpdir
+        # TMP/TEMP on Windows, TMPDIR or /tmp on Linux and macOS
+        [System.IO.Path]::GetTempPath().TrimEnd([System.IO.Path]::DirectorySeparatorChar)
 
     }
 

@@ -169,7 +169,7 @@ IsCore                         False
 IsCoreInstalled                True
 DefaultPSCore                  {Version, Is64Bit, Path}
 Architecture                   ARM64
-CurrentRuntime                 net4.0
+CurrentRuntime                 net48
 Is64BitOS                      True
 Is64BitProcess                 True
 ExecutingUser                  FLOPRO11\flo
@@ -200,7 +200,7 @@ IsCore                         False
 IsCoreInstalled                True
 DefaultPSCore                  {Version, Is64Bit, Path}
 Architecture                   ARM64
-CurrentRuntime                 net4.0
+CurrentRuntime                 net48
 Is64BitOS                      True
 Is64BitProcess                 True
 ExecutingUser                  FLOPRO11\flo

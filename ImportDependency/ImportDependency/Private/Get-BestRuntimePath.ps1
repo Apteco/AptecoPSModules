@@ -1,4 +1,14 @@
 ﻿Function Get-BestRuntimePath {
+
+    <#
+    .SYNOPSIS
+        Returns the folder with the native libraries of a package for this platform, e.g. runtimes/win-x64/native.
+    .DESCRIPTION
+        Goes through the runtime ids in preference order and returns the folder of the first native library
+        (.dll on Windows, .so on Linux, .dylib on macOS) it finds below runtimes/<rid>. Managed assemblies in
+        runtimes/<rid>/lib are skipped here, Get-BestManagedPath handles them. Throws when nothing matches.
+    #>
+
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
@@ -7,58 +17,28 @@
 
     process {
 
-        $bestRuntime = $null
-        $Script:runtimePreference | ForEach-Object {
+        $filter = switch ( $Script:os ) {
+            "Windows" { "*.dll" }
+            "MacOS"   { "*.dylib" }
+            default   { "*.so*" }
+        }
 
-            # 1 Look in the RID‑specific folder first
-            $runtimeId = $_
-            $runtimePath = Join-Path $PackageRoot "runtimes/$( $runtimeId )"
+        foreach ( $runtimeId in $Script:runtimePreference ) {
 
-            # Check based on platform-specific RIDs
-            If ( $runtimeId -like "win*" ) {
+            # Full path, so its length matches the FullName of the files below it
+            $runtimePath = [System.IO.Path]::GetFullPath( ( Join-Path $PackageRoot "runtimes/$( $runtimeId )" ) )
 
-                # Windows runtime: look for .dll files
-                $assembly = Get-ChildItem -Path $runtimePath -Filter "*.dll" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ( $assembly.Count -gt 0 -and $null -eq $bestRuntime ) {
-                    $bestRuntime = $assembly.DirectoryName
-                }
+            $native = Get-ChildItem -Path $runtimePath -Filter $filter -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName.Substring($runtimePath.Length) -notmatch '^[\\/]lib[\\/]' } |
+                Select-Object -First 1
 
-            } elseif ( $runtimeId -like "linux*" ) {
-
-                # Linux runtime: look for .so files
-                $assembly = Get-ChildItem -Path $runtimePath -Filter "*.so*" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ( $assembly.Count -gt 0 -and $null -eq $bestRuntime ) {
-                    $bestRuntime = $assembly.DirectoryName
-                }
-
-            } elseif ( $runtimeId -like "osx*" -or $runtimeId -like "macos*" ) {
-
-                # macOS runtime: look for .dylib files
-                $assembly = Get-ChildItem -Path $runtimePath -Filter "*.dylib" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ( $assembly.Count -gt 0 -and $null -eq $bestRuntime ) {
-                    $bestRuntime = $assembly.DirectoryName
-                }
-
-            } elseif ( $null -eq $bestRuntime ) {
-
-                # Get-BestFrameworkPath throws when nothing matches; that must not end the search
-                # through the remaining runtime ids, nor overwrite a runtime that was already found
-                try {
-                    $bestRuntime = Get-BestFrameworkPath -PackageRoot $runtimePath -ErrorAction Stop
-                } catch {
-                    $bestRuntime = $null
-                }
-
+            If ( $null -ne $native ) {
+                return $native.DirectoryName
             }
-            
+
         }
 
-        If ( $null -ne $bestRuntime ) {
-            return $bestRuntime
-        } else {
-            throw "No compatible assembly found in $( $PackageRoot ) for runtime $( $Script:runtimePreference -join ',' )"
-        }
-
+        throw "No compatible native library found in $( $PackageRoot ) for runtime $( $Script:runtimePreference -join ',' )"
 
     }
 }

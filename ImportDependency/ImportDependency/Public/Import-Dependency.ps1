@@ -32,6 +32,9 @@ Function Import-Dependency {
         By default, the modules and scripts will be installed for all users. If you want to install them only for the current user, then set this parameter to $true.
     .PARAMETER SuppressWarnings
         Flag to log warnings, but not put redirect to the host
+    .PARAMETER KeepLogfile
+        Keep logging into the caller's logfile. By default the function logs into .\dependencies_import.log and
+        switches back to the caller's logfile when it is done.
     .PARAMETER RedirectAssemblies
         Registers a process-wide assembly redirect (see Register-AssemblyRedirect) before loading the packages.
         Needed on Windows PowerShell when packages were built against slightly different versions of a shared
@@ -67,7 +70,7 @@ Function Import-Dependency {
         [Switch]$SuppressWarnings = $false           # Flag to log warnings, but not put redirect to the host
 
         ,[Parameter(Mandatory=$false)][ValidateNotNullOrEmpty()]
-        [Switch]$KeepLogfile = $false           # Flag to log warnings, but not put redirect to the host
+        [Switch]$KeepLogfile = $false           # Keep logging into the caller's logfile instead of dependencies_import.log
 
         ,[Parameter(Mandatory=$false)][ValidateNotNullOrEmpty()]
         [Switch]$RedirectAssemblies = $false    # Register an AssemblyResolve handler that tolerates differing assembly versions
@@ -76,34 +79,30 @@ Function Import-Dependency {
 
     Begin {
 
-        # Set explicitely verbose output and remember it
-        If ( $SuppressWarnings -ne $true -and $PSBoundParameters["Verbose"].IsPresent -eq $true -and $PSBoundParameters["Verbose"] -eq $True) {
-            $originalVerbosity = $VerbosePreference
-            $VerbosePreference = 'Continue'
-        }
-
-        Write-Verbose "Trying to update background job for modules"
-        Update-BackgroundJob
-
-        Write-Verbose "Proceeding with start settings"
-
         #-----------------------------------------------
         # START
         #-----------------------------------------------
 
         $processStart = [datetime]::now
-        $getLogfile = Get-Logfile
-        If ( $KeepLogfile -eq $false -and $null -ne $getLogfile ) {
-            $currentLogfile = Get-Logfile
-            $logfile = ".\dependencies_import.log"
-            $logfileAbsolute = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($logfile)
+
+        # Without -KeepLogfile, log into dependencies_import.log and switch back to the caller's logfile in End
+        $switchedLogfile = $false
+        If ( $KeepLogfile -eq $false ) {
+            $currentLogfile = Get-Logfile -WarningAction SilentlyContinue
+            $currentLogfileOverride = Get-LogfileOverride
+            $logfileAbsolute = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(".\dependencies_import.log")
             Set-Logfile -Path $logfileAbsolute
+            $switchedLogfile = $true
             Write-Log -message "----------------------------------------------------" -Severity VERBOSE
             Write-Log -Message "Changed logfile from '$( $currentLogfile )' to '$( $logfileAbsolute )'"
         } else {
-            $logfile = ".\dependencies_import.log"
-            Set-Logfile -Path $logfile
             Write-Log -message "----------------------------------------------------" -Severity VERBOSE
+        }
+
+        # Only global packages need the scan of the NuGet cache, which takes seconds
+        If ( $GlobalPackage.Count -gt 0 ) {
+            Write-Verbose "Updating the background scan for global packages"
+            Update-BackgroundJob
         }
 
         # Remember the current processID
@@ -176,22 +175,33 @@ Function Import-Dependency {
         $kernel32Loaded = $false
         If ( ( $LocalPackage.Count -gt 0 -or $GlobalPackage.Count -gt 0 -or $LoadWholePackageFolder -eq $true ) -and $Script:os -eq "Windows" ) {
 
-            Add-Type -Language CSharp -TypeDefinition @"
-            using System;
-            using System.Runtime.InteropServices;
+            # Compiled once per process; Add-Type cannot redefine an existing type. Keep it C# 5 compatible for Windows PowerShell
+            If ( $null -eq ( "ImportDependency.NativeLoader" -as [type] ) ) {
+                Add-Type -Language CSharp -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
 
-            public static class Kernel32 {
-                [DllImport("kernel32.dll", SetLastError = true)]
-                public static extern IntPtr LoadLibrary(string lpFileName);
-                public static string GetError() { return Marshal.GetLastWin32Error().ToString(); }
-                public static bool GetEnv() { return Environment.Is64BitProcess; }
-            }
+namespace ImportDependency {
+    public static class NativeLoader {
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr LoadLibraryExW(string lpFileName, IntPtr hFile, uint dwFlags);
+
+        // LOAD_WITH_ALTERED_SEARCH_PATH: the DLL's own dependencies are also searched in its folder.
+        // The error is read right after the call, before anything else can overwrite it.
+        public static IntPtr Load(string path, out int error) {
+            IntPtr handle = LoadLibraryExW(path, IntPtr.Zero, 0x00000008);
+            error = handle == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
+            return handle;
+        }
+    }
+}
 "@
+            }
 
             $kernel32Loaded = $true
 
             # Log Kernel32 environment
-            Write-Log -Message "[kernel32] is 64bit: $( [Kernel32]::GetEnv() )"
+            Write-Log -Message "[kernel32] is 64bit: $( [System.Environment]::Is64BitProcess )"
 
         }
 
@@ -218,7 +228,6 @@ Function Import-Dependency {
         $successCounter = 0
         $failureCounter = 0
         $runtimeSuccessCounter = 0
-        $runtimePossibleSuccessCounter = 0
         $runtimeFailureCounter = 0
 
         If ( $LocalPackage.Count -gt 0 -or $GlobalPackage.Count -gt 0 -or $LoadWholePackageFolder -eq $true) {
@@ -227,12 +236,13 @@ Function Import-Dependency {
             Write-Log -message "Using libs in this order: $( $Script:frameworkPreference -join ", " )"
 
             # Load the packages we can find
+            $localPackages = @()
             If ( $LocalPackage.Count -gt 0 -or $LoadWholePackageFolder -eq $true) {
                 $libPathToCheck = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LocalPackageFolder)
                 Write-Log "Checking path '$( $libPathToCheck )' for local packages"
-                $localPackages =  Get-LocalPackage -NugetRoot $libPathToCheck
+                $localPackages = @( Get-LocalPackage -NugetRoot $libPathToCheck )
             }
-            $globalPackages = $Script:installedGlobalPackages #PackageManagement\Get-Package -ProviderName NuGet # TODO This can be replaced with Get-PSEnvironment
+            $globalPackages = $Script:installedGlobalPackages
 
             # Filter the packages
             $packagesToLoad = [System.Collections.ArrayList]@()
@@ -243,6 +253,16 @@ Function Import-Dependency {
                 $packagesToLoad.AddRange( @( $localPackages ))
             } else {
                 $packagesToLoad.AddRange( @($localPackages | Where-Object { $_.Id -in $LocalPackage } ))
+            }
+
+            # A requested package that is not there would otherwise only show up much later as "type not found"
+            $localIds = @( $localPackages | ForEach-Object { $_.Id } )
+            $globalIds = @( $globalPackages | ForEach-Object { $_.Id } )
+            $LocalPackage | Where-Object { $_ -notin $localIds } | ForEach-Object {
+                Write-Log -Severity WARNING -Message "Local package '$( $_ )' was not found in '$( $libPathToCheck )'" -WriteToHostToo $writeToHost
+            }
+            $GlobalPackage | Where-Object { $_ -notin $globalIds } | ForEach-Object {
+                Write-Log -Severity WARNING -Message "Global package '$( $_ )' was not found" -WriteToHostToo $writeToHost
             }
 
             Write-Log -Message "There are $( $packagesToLoad.Count ) packages to load"
@@ -258,7 +278,6 @@ Function Import-Dependency {
             $i = 0
             $packagesToLoad | ForEach-Object {
 
-                # This is the whole path to the nupkg, but we can use the parent directory
                 $pkg = $_
                 $package = Get-Item -Path $_.Path
 
@@ -268,201 +287,116 @@ Function Import-Dependency {
                 $packageLoaded = 0
                 $loadError = 0
 
-                # Check the package ref folder
-                If ( ( Test-Path -Path "$( $package.FullName )/ref" ) -eq $true ) {
-                    $dotnetFolder = $null
-                    # Get-BestReferencePath throws (rather than writing a non-terminating error) when
-                    # no folder matches, e.g. a package whose /ref only contains NuGet's "_._" empty-TFM
-                    # placeholder convention (no actual managed assembly for any declared TFM) -- without
-                    # the try/catch here, that throw would abort this whole foreach loop, silently
-                    # leaving every later package (including this one's own /lib and /runtimes) unloaded
-                    try {
-                        $dotnetFolder = Get-BestReferencePath -PackageRoot $package.FullName -ErrorAction Stop
-                    } catch {
-                        $dotnetFolder = $null
-                    }
-                    If ( $null -ne $dotnetFolder ) {
-                        If ( (Test-Path -Path $dotnetFolder)  -eq $true -and $packageLoaded -eq 0) {
-                            Get-ChildItem -Path $dotnetFolder -Filter "*.dll" | ForEach-Object {
-                                $f = $_
-                                #"Loading $( $f.FullName )"
-                                try {
-                                    Write-Verbose -Message "  Loading package ref '$( $f.FullName )'"
-                                    If( $Script:isCore ) {
-                                        # For PowerShell Core use Add-Type first
-                                        Add-Type -Path $f.FullName -ErrorAction Stop | Out-Null
-                                    } else {
-                                        [void][Reflection.Assembly]::LoadFile($f.FullName)
-                                    }
-                                    $packageLoaded = 1
-                                    #"Loaded $( $dotnetFolder )"
-                                } catch {
-                                    Write-Verbose -Message "  Failed! Loading package ref '$( $f.FullName )'"
-                                    $loadError = 1
-                                }
+                # Managed assemblies come from lib/<tfm>, or from the platform-specific build in runtimes/<rid>/lib/<tfm>.
+                # ref/ is never loaded: it only holds compile-time stubs without code.
+                $dotnetFolder = Get-BestManagedPath -PackageRoot $package.FullName
+                If ( $null -ne $dotnetFolder ) {
+                    Get-ChildItem -Path $dotnetFolder -Filter "*.dll" -File | ForEach-Object {
+                        $f = $_
+                        try {
+                            Write-Verbose -Message "  Loading package lib '$( $f.FullName )'"
+                            If( $Script:isCore ) {
+                                # For PowerShell Core use Add-Type first
+                                Add-Type -Path $f.FullName -ErrorAction Stop | Out-Null
+                            } else {
+                                [void][Reflection.Assembly]::LoadFile($f.FullName)
+                            }
+                            $packageLoaded = 1
+                        } catch {
+                            # pwsh already ships many System.* assemblies, and a package may have been loaded before.
+                            # An assembly of that name being in the process is what the caller needs.
+                            $loadException = $_.Exception.Message
+                            $assemblyName = [System.IO.Path]::GetFileNameWithoutExtension($f.Name)
+                            If ( @( [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq $assemblyName } ).Count -gt 0 ) {
+                                Write-Verbose -Message "  Already loaded: '$( $assemblyName )'"
+                                $packageLoaded = 1
+                            } else {
+                                Write-Verbose -Message "  Failed! Loading package lib '$( $f.FullName )': $( $loadException )"
+                                $loadError = 1
                             }
                         }
-                    } else {
-                        Write-Verbose -Message "  No compatible framework found in '$( $package.FullName )/ref' for reference $( $Script:frameworkPreference -join ',' )"
-                        $loadError = 1
                     }
-
-                }
-
-
-                # Check the package lib folder
-                if ( ( Test-Path -Path "$( $package.FullName )/lib" ) -eq $true -and $packageLoaded -eq 0) {
-                    $dotnetFolder = $null
-                    # Same as Get-BestReferencePath above: Get-BestFrameworkPath throws when no /lib
-                    # subfolder has an actual .dll (e.g. a runtime-only package like SQLitePCLRaw.lib.e_sqlite3,
-                    # whose /lib TFM folders only contain NuGet's "_._" placeholder) -- catch it here so this
-                    # one package's missing managed assembly doesn't abort loading every other package
-                    try {
-                        $dotnetFolder = Get-BestFrameworkPath -PackageRoot $package.FullName -ErrorAction Stop
-                    } catch {
-                        $dotnetFolder = $null
-                    }
-                    If ( $null -ne $dotnetFolder ) {
-                        If ( (Test-Path -Path $dotnetFolder)  -eq $true -and $packageLoaded -eq 0) {
-                            Get-ChildItem -Path $dotnetFolder -Filter "*.dll" | ForEach-Object {
-                                $f = $_
-                                #"Loading $( $f.FullName )"
-                                try {
-                                    Write-Verbose -Message "  Loading package lib '$( $f.FullName )'"
-                                    If( $Script:isCore ) {
-                                        # For PowerShell Core use Add-Type first
-                                        Add-Type -Path $f.FullName -ErrorAction Stop | Out-Null
-                                    } else {
-                                        [void][Reflection.Assembly]::LoadFile($f.FullName)
-                                    }
-                                    $packageLoaded = 1
-                                    #"Loaded $( $dotnetFolder )"
-                                } catch {
-                                    Write-Verbose -Message "  Failed! Loading package lib '$( $f.FullName )'"
-                                    $loadError = 1
-                                }
-                            }
-                        }
-                    } else {
-                        Write-Verbose -Message "  No compatible framework found in '$( $package.FullName )/lib' for reference $( $Script:frameworkPreference -join ',' )"
-                        $loadError = 1
-                    }
-
+                } elseif ( @( Get-ChildItem -Path (Join-Path $package.FullName "lib") -Filter "*.dll" -Recurse -File -ErrorAction SilentlyContinue ).Count -gt 0 ) {
+                    # lib/ has assemblies, but none for this framework. A lib/ with only NuGet's "_._" placeholders
+                    # (a runtime-only package like SQLitePCLRaw.lib.e_sqlite3) has nothing to load and is no failure.
+                    Write-Verbose -Message "  No compatible framework found in '$( $package.FullName )/lib' for reference $( $Script:frameworkPreference -join ',' )"
+                    $loadError = 1
                 }
 
                 # Output the current status
                 If ($packageLoaded -eq 1) {
                     $successCounter += 1
-                    #"OK lib/ref $( $f.fullname )"
                 } elseif ($loadError -eq 1) {
-                    #"ERROR lib/ref $( $f.fullname )"
                     $failureCounter += 1
-                } else {
-                    #$notLoadedCounter += 1
-                    #"Not loaded lib/ref $( $package.fullname )"
+                    Write-Log -Severity WARNING -Message "Could not load the assemblies of package '$( $pkg.Id )'" -WriteToHostToo $writeToHost
                 }
 
 
-                # Check the runtimes folder
+                # Native libraries from runtimes/<rid>/native
                 $runtimeLoaded = 0
-                $runtimePossiblyLoaded = 0
                 $runtimeLoadError = 0
-                #$useKernel32 = 0
-                if ( ( Test-Path -Path "$( $package.FullName )/runtimes" ) -eq $true -and $runtimeLoaded -eq 0) {
+                if ( ( Test-Path -Path "$( $package.FullName )/runtimes" ) -eq $true ) {
                     $runtimeFolder = $null
-                    $noCompatibleRuntime = $false
-                    # Get-BestRuntimePath throws when no runtimes/ subfolder matches this platform, and
-                    # -ErrorAction SilentlyContinue does not stop a throw -- it aborted this whole loop,
-                    # leaving every later package unloaded. A package without a runtime for this platform
-                    # is normal (e.g. System.Threading 4.3.0 only ships runtimes/aot), and its lib/ part
-                    # was already handled above, so skip only the runtime part and do not count it as failed.
+                    # A package without a native library for this platform is normal (e.g. System.Threading 4.3.0
+                    # only ships runtimes/aot): its lib/ part was handled above, so it is not counted as failed
                     try {
                         $runtimeFolder = Get-BestRuntimePath -PackageRoot $package.FullName -ErrorAction Stop
+                        Write-Verbose -Message "  Found compatible runtime in '$( $runtimeFolder )'"
                     } catch {
-                        $runtimeFolder = $null
-                        $noCompatibleRuntime = $true
                         Write-Verbose -Message "  $( $_.Exception.Message )"
                     }
-                    If ( $noCompatibleRuntime -eq $true ) {
-                        # Nothing to load for this platform
-                    } elseif ( $null -ne $runtimeFolder ) {
-                        Write-Verbose -Message "  Found compatible runtime in '$( $package.FullName )/runtimes'"
-                        If ( (Test-Path -Path $runtimeFolder) -eq $true -and $runtimeLoaded -eq 0) {                            
-                            Get-ChildItem -Path $runtimeFolder -Include "*.so","*.dll","*.dylib" -Recurse | ForEach-Object {
-                                $f = $_
-                                #"Loading $( $f.FullName )"
+                    If ( $null -ne $runtimeFolder ) {
+                        Get-ChildItem -Path (Join-Path $runtimeFolder "*") -Include "*.so","*.dll","*.dylib" -File | ForEach-Object {
+                            $f = $_
+                            Write-Verbose -Message "  Loading package runtime '$( $f.FullName )'"
+                            If ( $Script:isCore -eq $True ) {
                                 try {
-                                    Write-Verbose -Message "  Loading package runtime '$( $f.FullName )'"
-                                    If( $Script:isCore -eq $True ) {
-                                        # For PowerShell Core use NativeLibrary Load
-                                        [void][System.Runtime.InteropServices.NativeLibrary]::Load($f.FullName)
-                                    } else {
-                                        # For Windows PowerShell use LoadFile
-                                        [void][Reflection.Assembly]::LoadFile($f.FullName)
-                                    }
+                                    [void][System.Runtime.InteropServices.NativeLibrary]::Load($f.FullName)
                                     $runtimeLoaded = 1
-                                    #"Loaded $( $dotnetFolder )"
-                                } catch [System.BadImageFormatException] {
-                                    # LoadFile only works for managed assemblies -- a native library (like
-                                    # duckdb.dll) always lands here on Windows PowerShell/.NET Framework, so
-                                    # fall back to the real Win32 LoadLibrary via kernel32, if it was defined.
-                                    If ( $kernel32Loaded -eq $true ) {
-
-                                        # The returned handle was previously discarded ([void]) and success was
-                                        # assumed unconditionally ("possibly loaded") -- but LoadLibrary can fail
-                                        # silently, e.g. a freshly-extracted DLL still momentarily locked by
-                                        # Windows Defender's real-time scan (confirmed in a clean Windows Sandbox:
-                                        # the very same file, same LoadLibrary call, succeeded a few seconds
-                                        # later -- a first attempt at 3 retries / ~2s total was still too short
-                                        # for a scan on a resource-constrained sandbox VM). Check the handle for
-                                        # real, and retry with exponential backoff (same shape as Add-JobLog's
-                                        # retry-on-locked-database logic) before giving up.
-                                        $handle = [IntPtr]::Zero
-                                        $kernelAttempt = 0
-                                        $kernelMaxAttempts = 10
-                                        $kernelDelayMs = 200
-                                        do {
-                                            $kernelAttempt += 1
-                                            $handle = [Kernel32]::LoadLibrary($f.FullName)
-                                            If ( $handle -eq [IntPtr]::Zero -and $kernelAttempt -lt $kernelMaxAttempts ) {
-                                                Start-Sleep -Milliseconds $kernelDelayMs
-                                                # Exponential backoff, capped at 3s
-                                                $kernelDelayMs = [Math]::Min($kernelDelayMs * 2, 3000)
-                                            }
-                                        } while ( $handle -eq [IntPtr]::Zero -and $kernelAttempt -lt $kernelMaxAttempts )
-
-                                        If ( $handle -ne [IntPtr]::Zero ) {
-                                            Write-Verbose -Message "  Loaded package runtime '$( $f.FullName )' via kernel32 LoadLibrary (attempt $( $kernelAttempt ))"
-                                            $runtimeLoaded = 1
-                                        } else {
-                                            Write-Log -Severity "WARNING" -Message "Failed to load package runtime '$( $f.FullName )' via kernel32 after $( $kernelAttempt ) attempt(s). Last kernel32 error: $( [Kernel32]::GetError() )" -WriteToHostToo $writeToHost # Error list: https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-
-                                            $runtimeLoadError = 1
-                                        }
-
-                                    } else {
-                                        $runtimeLoadError = 1
-                                    }
-                                }  catch {
+                                } catch {
+                                    Write-Log -Severity "WARNING" -Message "Failed to load package runtime '$( $f.FullName )': $( $_.Exception.Message )" -WriteToHostToo $writeToHost
                                     $runtimeLoadError = 1
                                 }
+                            } elseif ( $kernel32Loaded -eq $true ) {
+                                # Windows PowerShell cannot load native libraries itself, so use kernel32. Retry only while
+                                # the file is locked, e.g. by a virus scanner still reading a freshly extracted DLL (seen in
+                                # Windows Sandbox: the same call succeeded seconds later). A wrong architecture (193) or a
+                                # missing dependency (126) never goes away, so those fail at once.
+                                $handle = [IntPtr]::Zero
+                                $nativeError = 0
+                                $kernelAttempt = 0
+                                $kernelDelayMs = 200
+                                do {
+                                    $kernelAttempt += 1
+                                    $handle = [ImportDependency.NativeLoader]::Load($f.FullName, [ref]$nativeError)
+                                    # 5 access denied, 32 sharing violation, 33 lock violation
+                                    $retry = ( $handle -eq [IntPtr]::Zero ) -and ( $nativeError -in @(5, 32, 33) ) -and ( $kernelAttempt -lt 10 )
+                                    If ( $retry ) {
+                                        Start-Sleep -Milliseconds $kernelDelayMs
+                                        # Exponential backoff, capped at 3s
+                                        $kernelDelayMs = [Math]::Min($kernelDelayMs * 2, 3000)
+                                    }
+                                } while ( $retry )
+
+                                If ( $handle -ne [IntPtr]::Zero ) {
+                                    Write-Verbose -Message "  Loaded package runtime '$( $f.FullName )' via kernel32 LoadLibraryEx (attempt $( $kernelAttempt ))"
+                                    $runtimeLoaded = 1
+                                } else {
+                                    Write-Log -Severity "WARNING" -Message "Failed to load package runtime '$( $f.FullName )' via kernel32 after $( $kernelAttempt ) attempt(s). Error code: $( $nativeError )" -WriteToHostToo $writeToHost # Error list: https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-
+                                    $runtimeLoadError = 1
+                                }
+                            } else {
+                                $runtimeLoadError = 1
                             }
                         }
-                    } else {
-                        Write-Verbose -Message "  No compatible runtime found in '$( $package.FullName )/runtimes' for runtime $( $Script:runtimePreference -join ',' )"
-                        $runtimeLoadError = 1
                     }
-
                 }
 
                 # Log stats
                 If ( $runtimeLoaded -eq 1 ) {
                     $runtimeSuccessCounter += 1
-                } elseif ( $runtimePossiblyLoaded -eq 1 ) {
-                    $runtimePossibleSuccessCounter += 1
                 } elseif ( $runtimeLoadError -eq 1 ) {
                     $runtimeFailureCounter += 1
-                } else {
-
                 }
 
                 # Write progress (count first, so the last package reaches 100%)
@@ -486,10 +420,9 @@ Function Import-Dependency {
 
         Write-Log -Message "Load status:"
         Write-Log -Message "  Modules loaded: $( $modCount )" #-Severity VERBOSE
-        Write-Log -Message "  Lib/ref loaded: $( $successCounter )"
-        Write-Log -Message "  Lib/ref failed: $( $failureCounter )"
+        Write-Log -Message "  Lib loaded: $( $successCounter )"
+        Write-Log -Message "  Lib failed: $( $failureCounter )"
         Write-Log -Message "  Runtime loaded: $( $runtimeSuccessCounter )"
-        Write-Log -Message "  Runtime possibly loaded: $( $runtimePossibleSuccessCounter )"
         Write-Log -Message "  Runtime failed: $( $runtimeFailureCounter )"
 
 
@@ -503,14 +436,9 @@ Function Import-Dependency {
 
         Write-Log -Message "Logfile override: $( Get-LogfileOverride )"
 
-        If ( $KeepLogfile -eq $false -and $null -ne $getLogfile -and '' -ne $getLogfile) {
+        If ( $switchedLogfile -eq $true -and -not [String]::IsNullOrEmpty($currentLogfile) ) {
             Write-Log -Message "Changing logfile back to '$( $currentLogfile )'"
-            Set-Logfile -Path $currentLogfile
-        }
-
-        # Set explicitely verbose output back
-        If ( $SuppressWarnings -ne $true -and $PSBoundParameters["Verbose"].IsPresent -eq $true -and $PSBoundParameters["Verbose"] -eq $True) {
-            $VerbosePreference = $VerbosePreference
+            Set-Logfile -Path $currentLogfile -DisableOverride:( $currentLogfileOverride -ne $true )
         }
 
     }

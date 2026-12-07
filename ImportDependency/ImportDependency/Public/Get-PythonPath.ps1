@@ -1,25 +1,12 @@
 function Get-PythonPath {
 
-    $pse = Get-PSEnvironment -SkipBackgroundCheck -SkipLocalPackageCheck
-
-    $pythonPaths = @()
-    if ($pse.OS -eq "Windows") {
-        # For Windows
-        $pythonPaths = @( ( Get-Command -CommandType Application -Name "python*" -ErrorAction SilentlyContinue ).Source | Where-Object { $_ -notlike "*pythonw.exe" } )
-    } elseif ( $pse.OS -eq "Linux" ) {
-        # For Linux
-        @("python3", "python") | ForEach-Object {
-            try {
-                $cmd = (which $_ 2>$null)
-                if (-not [string]::IsNullOrEmpty($cmd)) {
-                    $pythonPaths += $cmd
-                }
-            } catch {
-                # Command not found
-            }
-        }
-        $pythonPaths = @( $pythonPaths | Select-Object -Unique )
-    }
+    # python, python3, python3.12 (with .exe on Windows), but not pythonw or python3-config
+    $pythonPaths = @(
+        Get-Command -CommandType Application -Name "python*" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^python[\d.]*(\.exe)?$' } |
+            ForEach-Object { $_.Source } |
+            Select-Object -Unique
+    )
 
     if ($pythonPaths.Count -eq 0) {
         Write-Verbose "Python is not installed or not found."
