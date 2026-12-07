@@ -308,15 +308,21 @@ WHERE  endpoint = 'brevo-marketing'
 
 ## DuckDB.NET via ImportDependency
 
-The DuckDB handler loads the DLL via the `ImportDependency` module:
+The DuckDB handler loads every package from the `lib` folder next to `dispatch.ps1` via the
+`ImportDependency` module:
 
 ```powershell
 Import-Module ImportDependency
-Import-Dependency -Name 'DuckDB.NET.Data'
+Import-Dependency -LoadWholePackageFolder -LocalPackageFolder (Join-Path $ScriptDir 'lib')
 ```
 
-Make sure the module is installed and `DuckDB.NET.Data` is registered as a dependency
-before starting the dispatcher with DuckDB targets.
+Before starting the dispatcher with DuckDB targets, install `ImportDependency` and put
+`DuckDB.NET.Data.Full` (it brings `DuckDB.NET.Bindings.Full` with the native duckdb library) into that
+folder, e.g. from the deployment directory with `InstallDependency`:
+
+```powershell
+Install-Dependency -LocalPackage DuckDB.NET.Data.Full
+```
 
 ## .env Reference
 
