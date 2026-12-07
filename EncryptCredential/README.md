@@ -10,13 +10,14 @@ Execute commands like
 to get a string like
 
 ```
-76492d1116743f0423413b16050a5345MgB8AEEAYQBmAEEAOABPAEEAYQBmAEYAKwBuAGQAegBxACsASQBRAGIAaQA0AEEAPQA9AHwANAAxAGEAYQBhADAAYwA3ADQAYwBiADkAYwAzADEAZgBkAGUAZQBkADQAOABhADIAMgA5AGUAMAAyADkANwBiADcAMQAyADgAOAAzADkAMwBiADAANAA0ADcAMwA3ADQANgAxADMAYwBmADQAZQAyADIAMwBkAGQAMQBhADUAMAA=
+ApSec2|Machine|AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAAYpPgWXUOQkuOe/IvPiX9kwQAAAACAAAAA...
 ```
 
-This string can be decrypted by calling
+(shortened, the real string is several hundred characters long). This string can be decrypted
+on the same machine by calling
 
 ```PowerShell
-"76492d1116743f0423413b16050a5345MgB8AEEAYQBmAEEAOABPAEEAYQBmAEYAKwBuAGQAegBxACsASQBRAGIAaQA0AEEAPQA9AHwANAAxAGEAYQBhADAAYwA3ADQAYwBiADkAYwAzADEAZgBkAGUAZQBkADQAOABhADIAMgA5AGUAMAAyADkANwBiADcAMQAyADgAOAAzADkAMwBiADAANAA0ADcAMwA3ADQANgAxADMAYwBmADQAZQAyADIAMwBkAGQAMQBhADUAMAA=" | Convert-SecureToPlaintext
+"ApSec2|Machine|AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA..." | Convert-SecureToPlaintext
 ```
 
 and get back
@@ -61,8 +62,8 @@ The `-Scope` parameter of `Convert-PlaintextToSecure` controls the binding:
 Strings encrypted with versions before 0.4.0 are detected automatically and stay decryptable
 (downwards compatible). Note for the `Machine` scope on Windows: encryption works across accounts
 on the same machine, e.g. you can encrypt as an admin user and decrypt as a service account - as
-long as that account can read the keyfile (use `Export-Keyfile` to place it somewhere both
-accounts can access, or grant read access on the file).
+long as that account can read the keyfile. Keyfiles created by this module are restricted to
+the creating account, so grant the service account read access explicitly (see the FAQ below).
 
 Limitations you should know about:
 
@@ -282,8 +283,16 @@ For other service accounts, just change the destination to that account's profil
 
 **Option 2: Keep the keyfile in one shared location and load it explicitly**
 
-Put the keyfile somewhere both accounts can read it (e.g. with `Export-Keyfile`) and load it in
-your script before decrypting:
+Export the keyfile to a shared location and grant the service account read access. `Export-Keyfile`
+restricts the new file to your own account, so the `icacls` step is required:
+
+```PowerShell
+# as the account that encrypted the secrets
+Export-Keyfile -Path "D:\Apteco\keys\key.aes"
+icacls "D:\Apteco\keys\key.aes" /grant "DOMAIN\svc-faststats:R"
+```
+
+Then load it in your script before decrypting:
 
 ```PowerShell
 Import-Keyfile -Path "D:\Apteco\keys\key.aes"

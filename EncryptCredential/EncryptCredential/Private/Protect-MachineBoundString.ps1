@@ -52,15 +52,9 @@ Function Protect-MachineBoundString {
     } else {
 
         # Derive independent encryption and MAC keys from keyfile + machine context
-        $context = Get-MachineIdentifier
-        If ( $Scope -eq 'User' ) {
-            $context = "$( $context )|$( [System.Environment]::UserName )"
-        }
-
-        $kdf = [System.Security.Cryptography.HMACSHA256]::new($KeyBytes)
-        $encKey = $kdf.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("enc|$( $context )"))
-        $macKey = $kdf.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("mac|$( $context )"))
-        $kdf.Dispose()
+        $keys = Get-MachineBoundKeyPair -KeyBytes $KeyBytes -Scope $Scope
+        $encKey = $keys.EncKey
+        $macKey = $keys.MacKey
 
         $aes = [System.Security.Cryptography.Aes]::Create()
         Try {

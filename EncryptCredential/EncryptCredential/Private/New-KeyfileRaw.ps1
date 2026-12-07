@@ -21,7 +21,8 @@ Function New-KeyfileRaw {
             Write-Warning "The keyfile at '$( $Path )' already exists. It will be removed now"
             Remove-Item -Path $Path
         } else {
-            Write-Warning "The keyfile at '$( $Path )' already exists. Please use -Force to overwrite the file."
+            # e.g. created by a parallel process in the meantime - keep its key
+            Write-Verbose -Message "The keyfile at '$( $Path )' already exists and is kept."
         }
 
     } else {

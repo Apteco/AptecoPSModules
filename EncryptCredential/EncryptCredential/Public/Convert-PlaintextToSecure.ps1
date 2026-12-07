@@ -55,14 +55,10 @@ Function Convert-PlaintextToSecure {
 
     Begin {
 
-        # Use the default keyfile, if not loaded yet
-        If ( $null -eq $Script:keyfile ) {
-            $Script:keyfile = $Script:defaultKeyfile
-        }
-
-        # Create the file, if not existing yet
+        # Create the file, if not existing yet. No -Force: if a parallel process created
+        # the keyfile in the meantime, its key must be kept, not replaced.
         If ( (Test-Path -Path $Script:keyfile) -eq $false ) {
-            New-KeyfileRaw -Path $Script:keyfile -ByteLength 32 -Force
+            New-KeyfileRaw -Path $Script:keyfile -ByteLength 32
         }
 
     }

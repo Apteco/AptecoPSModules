@@ -38,15 +38,9 @@ Function Unprotect-MachineBoundString {
             throw "The machine-bound payload is too short to be valid."
         }
 
-        $context = Get-MachineIdentifier
-        If ( $scope -eq 'User' ) {
-            $context = "$( $context )|$( [System.Environment]::UserName )"
-        }
-
-        $kdf = [System.Security.Cryptography.HMACSHA256]::new($KeyBytes)
-        $encKey = $kdf.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("enc|$( $context )"))
-        $macKey = $kdf.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("mac|$( $context )"))
-        $kdf.Dispose()
+        $keys = Get-MachineBoundKeyPair -KeyBytes $KeyBytes -Scope $scope
+        $encKey = $keys.EncKey
+        $macKey = $keys.MacKey
 
         $macOffset = $protectedBytes.Length - 32
         $ivAndCipher = $protectedBytes[0..($macOffset - 1)]

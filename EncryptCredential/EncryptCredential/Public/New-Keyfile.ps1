@@ -29,15 +29,6 @@ Function New-Keyfile {
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
     param()
 
-    Begin {
-
-        # Use the default keyfile path if none has been loaded
-        If ( $null -eq $Script:keyfile ) {
-            $Script:keyfile = $Script:defaultKeyfile
-        }
-
-    }
-
     Process {
 
         If ( $PSCmdlet.ShouldProcess($Script:keyfile, 'Regenerate keyfile - existing encrypted strings will become unreadable') ) {
