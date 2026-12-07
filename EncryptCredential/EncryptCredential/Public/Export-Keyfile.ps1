@@ -34,16 +34,11 @@ Function Export-Keyfile {
          ,[Parameter(Mandatory=$false)][Switch]$Force
     )
 
-    Begin {
-
-        # Use the default keyfile, if not loaded yet
-        If ( $null -eq $Script:keyfile ) {
-            $Script:keyfile = $Script:defaultKeyfile
-        }
-
-    }
-
     Process {
+
+        # Full path: a relative path would later be read relative to the process working
+        # directory instead of the current PowerShell location
+        $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 
         # Guard against source and destination being the same path
         $resolvedSource = Resolve-Path -Path $Script:keyfile -ErrorAction SilentlyContinue

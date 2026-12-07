@@ -36,11 +36,6 @@ Function Convert-SecureToPlaintext {
 
     Begin {
 
-        # Use the default keyfile, if not loaded yet
-        If ( $null -eq $Script:keyfile ) {
-            $Script:keyfile = $Script:defaultKeyfile
-        }
-
         # Give a hint the file needs to be loaded
         If ( (Test-Path -Path $Script:keyfile) -eq $false ) {
             throw "The keyfile does not exist. Use 'Import-Keyfile -Path' to load a valid keyfile."

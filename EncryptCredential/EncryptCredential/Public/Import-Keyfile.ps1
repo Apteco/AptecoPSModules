@@ -35,7 +35,11 @@ Function Import-Keyfile {
 
     Process {
 
-        If ( (Test-Path -Path $Path) -eq $true ) {
+        # Full path: a relative path would later be read relative to the process working
+        # directory instead of the current PowerShell location
+        $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+
+        If ( (Test-Path -Path $Path -PathType Leaf) -eq $true ) {
 
             # Validate the content is a usable AES key before accepting it
             Try {

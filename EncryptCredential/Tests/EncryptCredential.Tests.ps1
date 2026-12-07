@@ -397,3 +397,89 @@ Describe "Keyfile permissions on Linux/macOS" {
     }
 
 }
+
+Describe "Relative keyfile paths" {
+
+    It "Import-Keyfile resolves a relative path against the current PowerShell location" {
+        Push-Location -Path $script:testDir
+        Try {
+            Import-Keyfile -Path ".\key.aes" -ErrorAction Stop
+            InModuleScope EncryptCredential { $Script:keyfile } | Should -Be ( Get-Item -Path $script:testKeyPath ).FullName
+            "RelativeImport" | Convert-PlaintextToSecure | Convert-SecureToPlaintext | Should -Be "RelativeImport"
+        } Finally {
+            Pop-Location
+            Import-Keyfile -Path $script:testKeyPath
+        }
+    }
+
+    It "Export-Keyfile writes a relative path into the current PowerShell location and keeps using it" {
+        Push-Location -Path $script:testDir
+        Try {
+            Export-Keyfile -Path ".\relative-export.aes" | Out-Null
+            $expected = Join-Path -Path $script:testDir -ChildPath "relative-export.aes"
+            Test-Path -Path $expected | Should -BeTrue
+            InModuleScope EncryptCredential { $Script:keyfile } | Should -Be $expected
+            Pop-Location
+            Push-Location -Path ([System.IO.Path]::GetTempPath())
+            # still works after changing the location
+            "RelativeExport" | Convert-PlaintextToSecure | Convert-SecureToPlaintext | Should -Be "RelativeExport"
+        } Finally {
+            Pop-Location
+            Import-Keyfile -Path $script:testKeyPath
+        }
+    }
+
+}
+
+Describe "Keyfile creation without -Force" {
+
+    It "auto-creation never forces, so a keyfile created by a parallel process in the meantime is kept" {
+        $missingPath = Join-Path -Path $script:testDir -ChildPath "not-yet-created.aes"
+        Mock -ModuleName EncryptCredential New-KeyfileRaw {
+            # simulate the parallel process: the keyfile exists by now
+            [System.IO.File]::WriteAllBytes($Path, $script:testKeyBytes)
+        }
+        Try {
+            InModuleScope EncryptCredential -Parameters @{ Path = $missingPath } {
+                $Script:keyfile = $Path
+            }
+            "Parallel" | Convert-PlaintextToSecure | Convert-SecureToPlaintext | Should -Be "Parallel"
+            Should -Invoke New-KeyfileRaw -ModuleName EncryptCredential -Times 1 -Exactly -ParameterFilter { -not $Force }
+        } Finally {
+            Import-Keyfile -Path $script:testKeyPath
+        }
+    }
+
+    It "New-KeyfileRaw without -Force keeps an existing keyfile" {
+        $existingPath = Join-Path -Path $script:testDir -ChildPath "existing.aes"
+        [System.IO.File]::WriteAllBytes($existingPath, $script:testKeyBytes)
+        InModuleScope EncryptCredential -Parameters @{ Path = $existingPath } {
+            New-KeyfileRaw -Path $Path -ByteLength 32
+        }
+        [System.IO.File]::ReadAllBytes($existingPath) | Should -Be $script:testKeyBytes
+    }
+
+}
+
+Describe "Linux/macOS format stability" {
+
+    BeforeEach {
+        $script:savedMachineIdEnv = [System.Environment]::GetEnvironmentVariable('ENCRYPTCREDENTIAL_MACHINE_ID')
+    }
+
+    AfterEach {
+        [System.Environment]::SetEnvironmentVariable('ENCRYPTCREDENTIAL_MACHINE_ID', $script:savedMachineIdEnv)
+        Import-Keyfile -Path $script:testKeyPath
+    }
+
+    It "decrypts a string created by version 0.4.0 (known-answer test for the key derivation)" -Skip:( $PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows ) {
+        # Created with 0.4.0 on Linux, keyfile bytes 0..31 and machine id 'kat-machine-id'
+        $vector = 'ApSec2|Machine|U/aZmRnZmyq1/rjhhwl5mjmOJpJe5nO6m1tt7qyhJ4aEMr+U6tYa4b9IMu7dTRjI80KYYJSH29er/ej40HpqHJ/iQedTtTlS18Vk6VrcPioxDIdoYCZ4AN0X8mDhj7X5Y322ypsCP3C1+AEh4eFIBQkGG0QG3XxGkF1zRp53M9CQdpIxJtyJkb/PKirb0gWp6H9nsTGsV+roWVWlYbNZHdPYPLf4Pjytwwqe1NKgi/Pi2ijVO2DzJco+cy03QYQDZbcM06NhR8eZCiMFr6RyPiuAb+gG2Oc9iFB57p9viunJN34LAB0b1YRmTaLdcrV4AP/hJIzan+Ni7M0ZH1tb4AWJGLq53otY8eZ1MQVteeVQiHdvpFvUsc9FQtkX2mKXZnKOxWmqciKUaT11LUYgyOc9Is8ntFPlm6o7k3dL9VK+fQjt2+h7q/caU4+J47+0'
+        $katKeyPath = Join-Path -Path $script:testDir -ChildPath "kat.aes"
+        [System.IO.File]::WriteAllBytes($katKeyPath, [byte[]](0..31))
+        Import-Keyfile -Path $katKeyPath
+        [System.Environment]::SetEnvironmentVariable('ENCRYPTCREDENTIAL_MACHINE_ID', 'kat-machine-id')
+        $vector | Convert-SecureToPlaintext | Should -Be "Hello World"
+    }
+
+}

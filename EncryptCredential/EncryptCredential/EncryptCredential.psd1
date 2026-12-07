@@ -4,7 +4,7 @@
 RootModule = 'EncryptCredential.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.4.1'
+ModuleVersion = '0.4.2'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -30,11 +30,11 @@ Execute commands like
 
 to get a string like
 
-76492d1116743f0423413b16050a5345MgB8AEEAYQBmAEEAOABPAEEAYQBmAEYAKwBuAGQAegBxACsASQBRAGIAaQA0AEEAPQA9AHwANAAxAGEAYQBhADAAYwA3ADQAYwBiADkAYwAzADEAZgBkAGUAZQBkADQAOABhADIAMgA5AGUAMAAyADkANwBiADcAMQAyADgAOAAzADkAMwBiADAANAA0ADcAMwA3ADQANgAxADMAYwBmADQAZQAyADIAMwBkAGQAMQBhADUAMAA=
+ApSec2|Machine|AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAAYpPgWXUOQkuOe/IvPiX9kwQAAAACAAAAA...
 
-This string can be decrypted by calling
+(shortened). This string can be decrypted on the same machine by calling
 
-"76492d1116743f0423413b16050a5345MgB8AEEAYQBmAEEAOABPAEEAYQBmAEYAKwBuAGQAegBxACsASQBRAGIAaQA0AEEAPQA9AHwANAAxAGEAYQBhADAAYwA3ADQAYwBiADkAYwAzADEAZgBkAGUAZQBkADQAOABhADIAMgA5AGUAMAAyADkANwBiADcAMQAyADgAOAAzADkAMwBiADAANAA0ADcAMwA3ADQANgAxADMAYwBmADQAZQAyADIAMwBkAGQAMQBhADUAMAA=" | Convert-SecureToPlaintext
+"ApSec2|Machine|AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA..." | Convert-SecureToPlaintext
 
 and get back
 
@@ -141,6 +141,12 @@ PrivateData = @{
 
         # ReleaseNotes of this module
         ReleaseNotes = "
+0.4.2 Import-Keyfile/Export-Keyfile now store the full path: a relative path was read from the
+      process working directory, so the import failed and the default keyfile was used silently.
+      The automatic keyfile creation no longer overwrites a keyfile that a parallel process
+      created in the meantime.
+      Internal cleanup: one shared key derivation for the Linux/macOS layer (unchanged format,
+      pinned by a known-answer test against 0.4.0), default keyfile set once at module load.
 0.4.1 Linux/macOS: no more silent fallback to the machine name when no machine id is found
       (e.g. containers without /etc/machine-id, where the hostname changes with every
       recreated container and made secrets undecryptable). It now throws with a hint instead.
