@@ -353,6 +353,54 @@ Describe "Import-Dependency" {
         Remove-Item $emptyLib -Recurse -Force
     }
 
+    Context "A package whose runtimes folder has no folder for the current platform" {
+
+        BeforeAll {
+            # Mirrors System.Threading 4.3.0: its runtimes/ folder only contains "aot" (no win-*, linux-*
+            # or osx-* subfolder), so Get-BestRuntimePath throws for every platform. That throw used to
+            # abort the whole load loop, leaving every later package unloaded.
+            $script:aotLib = Join-Path ([System.IO.Path]::GetTempPath()) "pester_aotlib_$(Get-Random)"
+
+            $aotPkg = Join-Path $script:aotLib "AaaAotOnly.1.0.0"
+            New-Item -ItemType Directory -Path (Join-Path $aotPkg "runtimes/aot/lib/netcore50") -Force | Out-Null
+            Set-Content -Path (Join-Path $aotPkg "runtimes/aot/lib/netcore50/x.dll") -Value "not a real assembly"
+            @"
+<?xml version="1.0" encoding="utf-8"?>
+<package><metadata><id>AaaAotOnly</id><version>1.0.0</version><description>X</description><authors>Y</authors></metadata></package>
+"@ | Set-Content -Path (Join-Path $aotPkg "AaaAotOnly.nuspec") -Encoding UTF8
+
+            # A real, loadable assembly in a package that sorts after the aot-only one. It is compiled in
+            # the running edition, so it loads in Windows PowerShell and pwsh alike.
+            $script:afterTypeName = "PesterAfterAot$(Get-Random)"
+            $afterPkg = Join-Path $script:aotLib "ZzzAfterAot.1.0.0"
+            $afterLibDir = Join-Path $afterPkg "lib/netstandard2.0"
+            New-Item -ItemType Directory -Path $afterLibDir -Force | Out-Null
+            Add-Type -TypeDefinition "public static class $( $script:afterTypeName ) { public static int Answer() { return 42; } }" `
+                     -OutputAssembly (Join-Path $afterLibDir "ZzzAfterAot.dll") -OutputType Library
+            @"
+<?xml version="1.0" encoding="utf-8"?>
+<package><metadata><id>ZzzAfterAot</id><version>1.0.0</version><description>X</description><authors>Y</authors></metadata></package>
+"@ | Set-Content -Path (Join-Path $afterPkg "ZzzAfterAot.nuspec") -Encoding UTF8
+        }
+
+        AfterAll {
+            # The loaded assembly stays locked by the process, so the cleanup may not remove everything
+            Remove-Item -Path $script:aotLib -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+        It "Does not throw and still loads the packages after it" {
+            { Import-Dependency -LocalPackageFolder $script:aotLib -LoadWholePackageFolder } | Should -Not -Throw
+            ( $script:afterTypeName -as [type] ) | Should -Not -BeNullOrEmpty
+            ( Invoke-Expression "[$( $script:afterTypeName )]::Answer()" ) | Should -Be 42
+        }
+
+        It "Does not count the missing platform runtime as a runtime failure" {
+            $out = Import-Dependency -LocalPackageFolder $script:aotLib -LoadWholePackageFolder -Verbose 4>&1 | ForEach-Object { "$_" }
+            $out | Where-Object { $_ -match "Runtime failed: \d+" } | Should -Match "Runtime failed: 0$"
+        }
+
+    }
+
 }
 
 

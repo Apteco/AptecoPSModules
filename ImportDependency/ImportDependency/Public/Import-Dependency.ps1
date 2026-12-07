@@ -370,8 +370,22 @@ Function Import-Dependency {
                 #$useKernel32 = 0
                 if ( ( Test-Path -Path "$( $package.FullName )/runtimes" ) -eq $true -and $runtimeLoaded -eq 0) {
                     $runtimeFolder = $null
-                    $runtimeFolder = Get-BestRuntimePath -PackageRoot $package.FullName -ErrorAction silentlycontinue
-                    If ( $null -ne $runtimeFolder ) {
+                    $noCompatibleRuntime = $false
+                    # Get-BestRuntimePath throws when no runtimes/ subfolder matches this platform, and
+                    # -ErrorAction SilentlyContinue does not stop a throw -- it aborted this whole loop,
+                    # leaving every later package unloaded. A package without a runtime for this platform
+                    # is normal (e.g. System.Threading 4.3.0 only ships runtimes/aot), and its lib/ part
+                    # was already handled above, so skip only the runtime part and do not count it as failed.
+                    try {
+                        $runtimeFolder = Get-BestRuntimePath -PackageRoot $package.FullName -ErrorAction Stop
+                    } catch {
+                        $runtimeFolder = $null
+                        $noCompatibleRuntime = $true
+                        Write-Verbose -Message "  $( $_.Exception.Message )"
+                    }
+                    If ( $noCompatibleRuntime -eq $true ) {
+                        # Nothing to load for this platform
+                    } elseif ( $null -ne $runtimeFolder ) {
                         Write-Verbose -Message "  Found compatible runtime in '$( $package.FullName )/runtimes'"
                         If ( (Test-Path -Path $runtimeFolder) -eq $true -and $runtimeLoaded -eq 0) {                            
                             Get-ChildItem -Path $runtimeFolder -Include "*.so","*.dll","*.dylib" -Recurse | ForEach-Object {

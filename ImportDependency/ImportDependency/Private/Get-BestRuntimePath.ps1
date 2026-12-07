@@ -39,9 +39,15 @@
                     $bestRuntime = $assembly.DirectoryName
                 }
 
-            } else {
+            } elseif ( $null -eq $bestRuntime ) {
 
-                $bestRuntime = Get-BestFrameworkPath -PackageRoot $runtimePath
+                # Get-BestFrameworkPath throws when nothing matches; that must not end the search
+                # through the remaining runtime ids, nor overwrite a runtime that was already found
+                try {
+                    $bestRuntime = Get-BestFrameworkPath -PackageRoot $runtimePath -ErrorAction Stop
+                } catch {
+                    $bestRuntime = $null
+                }
 
             }
             

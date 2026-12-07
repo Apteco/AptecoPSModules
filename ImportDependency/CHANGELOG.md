@@ -4,6 +4,17 @@ All notable changes to the `ImportDependency` module. The `.psd1`'s `ReleaseNote
 most recent entries (PowerShell Gallery caps that field at 10600 characters) — this file is the
 full history.
 
+## 0.4.22
+Fixed `Import-Dependency` aborting at a package whose `runtimes/` folder has no subfolder for the
+current platform, e.g. `System.Threading` 4.3.0, which only ships `runtimes/aot`. `Get-BestRuntimePath`
+throws in that case, and the call passed `-ErrorAction SilentlyContinue`, which does not stop a `throw`.
+So the whole call failed with "No compatible assembly found in ...\System.Threading.4.3.0 for runtime
+win-x64,win-x86,win", and every later package was left unloaded. The call is now wrapped in try/catch:
+such a package only skips its runtime part (its `lib/` part is loaded as before), the reason is written
+with `Write-Verbose`, and it is not counted as a runtime failure. `Get-BestRuntimePath` also no longer
+lets its fallback for runtime ids other than `win*`/`linux*`/`osx*` throw or overwrite a runtime it
+already found.
+
 ## 0.4.21
 Added `Register-AssemblyRedirect` and `Import-Dependency -RedirectAssemblies`. Windows PowerShell
 (.NET Framework) has no app.config for `<bindingRedirect>`s, so packages built against slightly

@@ -5,7 +5,7 @@
 RootModule = 'ImportDependency.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.4.21'
+ModuleVersion = '0.4.22'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -122,6 +122,9 @@ PrivateData = @{
         ReleaseNotes = '
 Full changelog: https://github.com/Apteco/AptecoPSModules/blob/main/ImportDependency/CHANGELOG.md
 
+0.4.22 Fixed Import-Dependency aborting at a package whose runtimes folder has nothing for the current
+       platform (e.g. System.Threading 4.3.0, which only ships runtimes/aot): every later package was left
+       unloaded. Such a package now only skips its runtime part, and it is not counted as a runtime failure
 0.4.21 Added Register-AssemblyRedirect and Import-Dependency -RedirectAssemblies: a compiled AssemblyResolve
        handler so Windows PowerShell tolerates packages built against differing versions of a shared
        assembly (e.g. System.Memory), replacing the scriptblock handler examples that could crash with a
