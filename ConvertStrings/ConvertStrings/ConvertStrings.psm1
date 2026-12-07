@@ -55,13 +55,6 @@ $Private = @( Get-ChildItem -Path "$( $PSScriptRoot )/Private/*.ps1" -ErrorActio
 # READ IN CONFIG FILES AND VARIABLES
 #-----------------------------------------------
 
-$Script:rnd = [Random]::new()
-
-
-#-----------------------------------------------
-# READ IN CONFIG FILES AND VARIABLES
-#-----------------------------------------------
-
 Export-ModuleMember -Function $Public.Basename
 
 

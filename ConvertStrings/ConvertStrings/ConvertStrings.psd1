@@ -4,7 +4,7 @@
 RootModule = 'ConvertStrings.psm1'
 
 # Die Versionsnummer dieses Moduls
-ModuleVersion = '0.2.0'
+ModuleVersion = '0.2.1'
 
 # Unterstützte PSEditions
 # CompatiblePSEditions = @()
@@ -120,6 +120,9 @@ PrivateData = @{
 
         # 'ReleaseNotes' des Moduls
         ReleaseNotes = '
+0.2.1 Get-RandomString now uses cryptographic random numbers (it is used for oAuth states), includes the digit "7"
+      and always returns the requested length (an empty default character made strings one character short).
+      It throws now instead of warning when all character sets are excluded.
 0.2.0 New functions Convert-XMLtoPSObject and Out-HashTableToXml to convert between xml and PSCustomObject/
       Hashtable, rescued from old local-only scripts
 0.1.0 New function Add-BomIfMissing to add a BOM to a file if it is missing

@@ -27,7 +27,7 @@ Function Get-RandomString() {
         Apteco PS Modules - Create a random string
 
         The random string will automatically be created with a mixture of
-        numbers "0", "1", "2", "3", "4", "5", "6", "8", "9"
+        numbers "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
         lowercase "a", "b", "c", "d", "e", "f", "g", "h", "j", "k", "m", "n", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"
         uppercase "A", "B", "C", "D", "E", "F", "G", "H", "J", "K", "M", "N", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"
         and special characters "*", "#", "=", "-", "+", "|", "~"
@@ -91,11 +91,11 @@ Function Get-RandomString() {
     [cmdletbinding()]
     param(
          [Parameter(Mandatory=$true,ValueFromPipeline=$true)][int]$Length
-        ,[Parameter(Mandatory=$false)][String[]]$AllowedCharacters = [String]@()
-        ,[Parameter(Mandatory=$false)][Switch]$ExcludeNumbers = $false
-        ,[Parameter(Mandatory=$false)][Switch]$ExcludeLowerCase = $false
-        ,[Parameter(Mandatory=$false)][Switch]$ExcludeUpperCase = $false
-        ,[Parameter(Mandatory=$false)][Switch]$ExcludeSpecialChars = $false
+        ,[Parameter(Mandatory=$false)][String[]]$AllowedCharacters = @()
+        ,[Parameter(Mandatory=$false)][Switch]$ExcludeNumbers
+        ,[Parameter(Mandatory=$false)][Switch]$ExcludeLowerCase
+        ,[Parameter(Mandatory=$false)][Switch]$ExcludeUpperCase
+        ,[Parameter(Mandatory=$false)][Switch]$ExcludeSpecialChars
     )
 
     begin {
@@ -107,7 +107,7 @@ Function Get-RandomString() {
         $chars += $AllowedCharacters
 
         If ( $ExcludeNumbers -eq $false ) {
-            $chars += @("0", "1", "2", "3", "4", "5", "6", "8", "9")
+            $chars += @("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
         }
 
         If ( $ExcludeLowerCase -eq $false ) {
@@ -123,25 +123,33 @@ Function Get-RandomString() {
         }
 
         If ( $chars.Count -eq 0 ) {
-            Write-Warning -Message "No characters left for Generation of RandomString"
+            throw "No characters left for Generation of RandomString"
         }
 
-        # Create a new random variable
-        #$random = [Random]::new() # this is now declared in the module
+        # Cryptographic random numbers, because this is also used for secrets like the oAuth state.
+        # [Random] is seeded by the clock on Windows PowerShell, so it is guessable and repeats within the same tick
+        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        $buffer = [byte[]]::new(4)
 
     }
 
     process {
 
-        # Put the string together
+        # Put the string together -- modulo of a 32 bit number keeps the bias negligible for a few dozen characters
         $stringBuilder = [System.Text.StringBuilder]::new($Length)
         for ($i = 0; $i -lt $Length; $i++) {
-            [void]$stringBuilder.Append( $chars[$Script:rnd.Next($chars.Length)] )
+            $rng.GetBytes($buffer)
+            [void]$stringBuilder.Append( $chars[ [System.BitConverter]::ToUInt32($buffer, 0) % $chars.Count ] )
         }
 
         #return
         return $stringBuilder.ToString()
 
     }
+
+    end {
+        $rng.Dispose()
+    }
+
 
 }
