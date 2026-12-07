@@ -4,7 +4,7 @@
 RootModule = 'EncryptCredential.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.4.0'
+ModuleVersion = '0.4.1'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -46,8 +46,9 @@ This module is used to double encrypt sensitive data like credentials, tokens et
 
 Encryption happens in two layers: AES-256 with a random keyfile plus a machine-bound layer
 (DPAPI on Windows, machine-id derived keys on Linux/macOS). So even if an attacker steals the
-encrypted string AND the keyfile, it cannot be decrypted on another machine. With
--Scope User the string is additionally bound to the current user account.
+encrypted string AND the keyfile, it cannot be decrypted on another machine. On Windows,
+-Scope User additionally binds the string to the current user account (on Linux/macOS the
+keyfile permissions are the only per-user protection).
 
 At the first encryption a new random keyfile will be generated automatically.
 The key is saved per default in your users profile, but can be exported into any other folder
@@ -140,6 +141,13 @@ PrivateData = @{
 
         # ReleaseNotes of this module
         ReleaseNotes = "
+0.4.1 Linux/macOS: no more silent fallback to the machine name when no machine id is found
+      (e.g. containers without /etc/machine-id, where the hostname changes with every
+      recreated container and made secrets undecryptable). It now throws with a hint instead.
+      New environment variable ENCRYPTCREDENTIAL_MACHINE_ID overrides the machine id.
+      Keyfiles (new, regenerated, exported) are now created with restricted permissions
+      from the start instead of being restricted after writing.
+      Documentation: -Scope User is only enforced on Windows; S4U scheduled task caveat.
 0.4.0 Encrypted strings are now really bound to the machine they were created on:
       a second encryption layer via DPAPI (Windows) or machine-id derived keys with
       AES + HMAC integrity protection (Linux/macOS) wraps the existing keyfile encryption.

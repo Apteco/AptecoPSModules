@@ -314,3 +314,86 @@ Describe "Machine binding" {
     }
 
 }
+
+Describe "Machine identifier (Linux/macOS binding)" {
+
+    BeforeEach {
+        $script:savedMachineIdEnv = [System.Environment]::GetEnvironmentVariable('ENCRYPTCREDENTIAL_MACHINE_ID')
+    }
+
+    AfterEach {
+        [System.Environment]::SetEnvironmentVariable('ENCRYPTCREDENTIAL_MACHINE_ID', $script:savedMachineIdEnv)
+    }
+
+    It "uses ENCRYPTCREDENTIAL_MACHINE_ID with priority over the machine-id files" {
+        [System.Environment]::SetEnvironmentVariable('ENCRYPTCREDENTIAL_MACHINE_ID', '  override-id  ')
+        InModuleScope EncryptCredential { Get-MachineIdentifier } | Should -Be 'override-id'
+    }
+
+    It "skips empty and 'uninitialized' machine-id files" {
+        [System.Environment]::SetEnvironmentVariable('ENCRYPTCREDENTIAL_MACHINE_ID', $null)
+        $emptyId = Join-Path -Path $script:testDir -ChildPath "machine-id-empty"
+        $uninitId = Join-Path -Path $script:testDir -ChildPath "machine-id-uninit"
+        $validId = Join-Path -Path $script:testDir -ChildPath "machine-id-valid"
+        [System.IO.File]::WriteAllText($emptyId, "`n")
+        [System.IO.File]::WriteAllText($uninitId, "uninitialized`n")
+        [System.IO.File]::WriteAllText($validId, "0123456789abcdef0123456789abcdef`n")
+        InModuleScope EncryptCredential -Parameters @{ Paths = @( $emptyId, $uninitId, $validId ) } {
+            Get-MachineIdentifier -IdPaths $Paths
+        } | Should -Be '0123456789abcdef0123456789abcdef'
+    }
+
+    It "throws instead of falling back to the machine name when no machine id exists" -Skip:( $null -ne ( Get-Command -Name "ioreg" -ErrorAction SilentlyContinue ) ) {
+        [System.Environment]::SetEnvironmentVariable('ENCRYPTCREDENTIAL_MACHINE_ID', $null)
+        $missing = Join-Path -Path $script:testDir -ChildPath "does-not-exist"
+        {
+            InModuleScope EncryptCredential -Parameters @{ Paths = @( $missing ) } {
+                Get-MachineIdentifier -IdPaths $Paths
+            }
+        } | Should -Throw -ExpectedMessage "*ENCRYPTCREDENTIAL_MACHINE_ID*$( [System.Environment]::MachineName )*"
+    }
+
+    It "binds Machine scope strings to the machine id" -Skip:( $PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows ) {
+        [System.Environment]::SetEnvironmentVariable('ENCRYPTCREDENTIAL_MACHINE_ID', 'deployment-a')
+        $enc = "BoundToA" | Convert-PlaintextToSecure
+        $enc | Convert-SecureToPlaintext | Should -Be "BoundToA"
+        [System.Environment]::SetEnvironmentVariable('ENCRYPTCREDENTIAL_MACHINE_ID', 'deployment-b')
+        { $enc | Convert-SecureToPlaintext } | Should -Throw
+    }
+
+}
+
+Describe "Keyfile permissions on Linux/macOS" {
+
+    BeforeAll {
+        $script:GetUnixMode = {
+            param( [String]$Path )
+            If ( $IsMacOS ) { & stat -f '%Lp' $Path } else { & stat -c '%a' $Path }
+        }
+    }
+
+    It "creates a new keyfile with mode 600" -Skip:( $PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows ) {
+        $unixKeyPath = Join-Path -Path $script:testDir -ChildPath "unix-new.aes"
+        Try {
+            InModuleScope EncryptCredential -Parameters @{ Path = $unixKeyPath } {
+                $Script:keyfile = $Path
+            }
+            "UnixMode" | Convert-PlaintextToSecure | Out-Null
+            & $script:GetUnixMode $unixKeyPath | Should -Be '600'
+        } Finally {
+            Import-Keyfile -Path $script:testKeyPath
+        }
+    }
+
+    It "creates an exported keyfile with mode 600" -Skip:( $PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows ) {
+        $unixExportPath = Join-Path -Path $script:testDir -ChildPath "unix-exported.aes"
+        Try {
+            Export-Keyfile -Path $unixExportPath | Out-Null
+            & $script:GetUnixMode $unixExportPath | Should -Be '600'
+            [System.IO.File]::ReadAllBytes($unixExportPath) | Should -Be ( [System.IO.File]::ReadAllBytes($script:testKeyPath) )
+        } Finally {
+            Import-Keyfile -Path $script:testKeyPath
+        }
+    }
+
+}

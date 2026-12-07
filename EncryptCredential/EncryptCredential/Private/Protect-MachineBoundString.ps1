@@ -16,8 +16,12 @@ Function Protect-MachineBoundString {
         No DPAPI available. Encryption keys are derived via HMAC-SHA256 from the keyfile
         bytes and the machine id (plus the username for scope 'User'), then AES-256-CBC
         with a random IV and HMAC-SHA256 over IV+ciphertext (encrypt-then-MAC).
-        Note: this binding is best effort - an attacker who can read the keyfile AND the
-        machine id can reconstruct the key offline.
+        Note: this binding is best effort - /etc/machine-id and the username are not secret
+        (machine-id is world-readable), so anyone who can read the keyfile on this machine can
+        reconstruct the key. Scope 'User' therefore gives no OS-enforced user binding here;
+        the effective protection on Linux/macOS is the keyfile permission (chmod 600).
+        The binding still prevents decryption with a stolen keyfile on another machine,
+        unless the attacker also knows the machine id.
 
     Output format: ApSec2|<Scope>|<Base64>
 #>

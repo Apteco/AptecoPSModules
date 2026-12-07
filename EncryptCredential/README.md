@@ -50,7 +50,7 @@ The `-Scope` parameter of `Convert-PlaintextToSecure` controls the binding:
 | Scope | Meaning |
 |-------|---------|
 | `Machine` (default) | Decryptable only on this machine, by any account that can read the keyfile |
-| `User` | Decryptable only on this machine AND only by the account that encrypted it |
+| `User` | Decryptable only on this machine AND only by the account that encrypted it. Enforced by Windows only, see the Linux/macOS notes below |
 | `Portable` | Legacy single-layer format (keyfile only) - only use this if you need to move ciphertexts to another machine together with the keyfile |
 
 ```PowerShell
@@ -71,6 +71,43 @@ Limitations you should know about:
   credential storage.
 - On Linux/macOS there is no DPAPI, so machine binding is derived from `/etc/machine-id`.
   An attacker who steals the keyfile AND the machine id can reconstruct the key offline.
+- On Linux/macOS `-Scope User` is **not** enforced by the operating system: it only mixes the
+  username into the key, and neither the username nor `/etc/machine-id` (world-readable) is a
+  secret. Any account that can read the keyfile can decrypt. The real per-user protection on
+  Linux/macOS is the keyfile permission (`chmod 600` in the user's home), so keep the keyfile
+  there and don't widen its permissions.
+- On Windows `-Scope User` does not work for scheduled tasks configured with
+  "Do not store password" (S4U logon), because DPAPI cannot unlock the user key without the
+  password. Use the default `Machine` scope for those.
+
+## Machine id on Linux/macOS and in containers
+
+The machine binding on Linux/macOS needs a stable machine id. It is taken from, in this order:
+
+1. the environment variable `ENCRYPTCREDENTIAL_MACHINE_ID`
+2. `/etc/machine-id`
+3. `/var/lib/dbus/machine-id`
+4. `IOPlatformUUID` (macOS)
+
+If none of them is available, encryption and decryption of `Machine`/`User` strings fail with an
+error. This typically happens in containers. Set `ENCRYPTCREDENTIAL_MACHINE_ID` to a stable value
+that is unique for the deployment (e.g. via the container environment or a mounted file), or use
+`-Scope Portable`:
+
+```PowerShell
+$env:ENCRYPTCREDENTIAL_MACHINE_ID = "my-stable-deployment-id"
+```
+
+Be aware that the value is part of the key: if it changes, the strings encrypted with it cannot
+be decrypted anymore. Also note that container images sometimes contain a baked-in
+`/etc/machine-id` that is identical in every container started from that image, so the binding
+does not distinguish these containers.
+
+Version 0.4.0 and older silently fell back to the machine name in this case. In a Docker
+container that is the container id, which changes when the container is recreated. If you
+encrypted strings that way, set `ENCRYPTCREDENTIAL_MACHINE_ID` to the machine name that was used
+at encryption time (the error message shows the current one) to decrypt them, and ideally
+re-encrypt them afterwards.
 
 # Migration from versions before 0.4.0
 
@@ -113,6 +150,11 @@ You can use `Import-Keyfile` to use a keyfile that has been exported before.
 
 `New-Keyfile` regenerates the keyfile - all previously encrypted strings become invalid, so
 re-encrypt your credentials afterwards.
+
+Keyfiles created by this module (automatically, via `New-Keyfile` or via `Export-Keyfile`) are
+restricted to the current user from the moment they are created (NTFS ACL with only the current
+user on Windows, mode `600` on Linux/macOS). If another account (e.g. a service account) needs
+to read the keyfile, grant it read access explicitly.
 
 
 # Installation
@@ -184,4 +226,78 @@ Download the whole repository and to load the module, just execute
 Set-Location EncryptCredential
 Import-Module .\EncryptCredential
 ```
+
+# FAQ
+
+## The keyfile does not exist. Use 'Import-Keyfile -Path' to load a valid keyfile.
+
+You usually get this error when a script runs under a different Windows account than the one
+that encrypted the secrets, e.g. a service running as `LocalSystem`, an IIS app pool or a
+scheduled task.
+
+The default keyfile is kept per Windows user at
+
+```PowerShell
+[Environment]::GetFolderPath("LocalApplicationData")\AptecoPSModules\key.aes
+```
+
+So when you encrypt secrets interactively, e.g. as `Administrator`, the keyfile is created in
+that user's profile. A process started by another account looks for `key.aes` in its own
+profile, doesn't find it and fails with the error above.
+
+A common symptom: everything works while an access token is still valid and then fails at the
+first token refresh, because that is the moment the encrypted client secret has to be decrypted.
+
+To fix it, make the same keyfile available to the account that runs the script. You have two
+options:
+
+**Option 1: Copy the keyfile into the profile of the service account**
+
+The target is `<profile of that account>\AppData\Local\AptecoPSModules\key.aes`. For
+`LocalSystem` that is
+
+```
+C:\Windows\System32\config\systemprofile\AppData\Local\AptecoPSModules\key.aes
+```
+
+and for 32-bit processes running as `LocalSystem`
+
+```
+C:\Windows\SysWOW64\config\systemprofile\AppData\Local\AptecoPSModules\key.aes
+```
+
+Run this in an elevated PowerShell to copy the keyfile from the user that encrypted the secrets
+into both `LocalSystem` folders:
+
+```PowerShell
+$src = "C:\Users\Administrator\AppData\Local\AptecoPSModules\key.aes"
+foreach ($sys in "System32","SysWOW64") {
+    $dst = "C:\Windows\$sys\config\systemprofile\AppData\Local\AptecoPSModules"
+    New-Item -ItemType Directory -Force -Path $dst | Out-Null
+    Copy-Item -LiteralPath $src -Destination $dst -Force
+}
+```
+
+For other service accounts, just change the destination to that account's profile.
+
+**Option 2: Keep the keyfile in one shared location and load it explicitly**
+
+Put the keyfile somewhere both accounts can read it (e.g. with `Export-Keyfile`) and load it in
+your script before decrypting:
+
+```PowerShell
+Import-Keyfile -Path "D:\Apteco\keys\key.aes"
+$secret = $encryptedSecret | Convert-SecureToPlaintext
+```
+
+`Import-Keyfile` only applies to the current PowerShell session, so every script that decrypts
+needs to call it.
+
+Please note:
+
+- This only works for strings encrypted with the default `Machine` scope (or `Portable`).
+  Strings encrypted with `-Scope User` can only be decrypted by exactly the account that
+  encrypted them, so re-encrypt those as the service account or with the `Machine` scope.
+- The keyfile is the key to all your encrypted secrets. Keep the NTFS permissions on every copy
+  restricted to the accounts that really need it.
 
