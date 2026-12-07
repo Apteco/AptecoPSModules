@@ -71,12 +71,15 @@ Function Invoke-CommandRetry {
             & $Command @Args
             Write-Verbose -Message "Command [$( $Command )] succeeded."
             $completed = $true
+        } catch [System.IO.DirectoryNotFoundException], [System.UnauthorizedAccessException] {
+            # Waiting does not fix a missing folder or missing permissions, so fail fast
+            throw
         } catch {
             if ($retrycount -ge $Retries) {
                 Write-Warning -Message "Command [$( $Command )] failed the maximum number of $( $retrycount ) times."
                 throw
             } else {
-                Write-Warning -Message "Command [$( $Command )] failed. Retrying in $( $secondsDelay ) seconds."
+                Write-Warning -Message "Command [$( $Command )] failed. Retrying in $( $MillisecondsDelay ) ms."
                 Start-Sleep -Milliseconds $MillisecondsDelay
                 $retrycount += 1
             }

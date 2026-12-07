@@ -84,11 +84,8 @@ Function Write-Log {
             throw "Invalid path for logfile. The path '$( $Script:logfile )' is invalid."
         }
 
-        # Check on $Message
-        If ( $null -eq $Message ) {
-            Write-Error -Message "Invalid variable '`$Message'. The message '$( $Message )' is invalid."
-            throw "Invalid log message. The message '$( $Message )' is invalid."
-        }
+        # Reading process RAM/CPU costs ~4ms per line, so only do it when the format or a database target can use it
+        $needsProcessStats = $Script:defaultOutputFormat -match 'PROCRAM|PROCCPU' -or @( $Script:additionalLogs.Type ) -contains "database"
 
     }
 
@@ -103,8 +100,11 @@ Function Write-Log {
         $vs.Add("PROCESSID", $Script:processId)
         $vs.Add("SEVERITY", $Severity.ToString())
         $vs.Add("MESSAGE", $Message)
-        $vs.Add("PROCRAM", [math]::Round([System.Diagnostics.Process]::GetCurrentProcess().WorkingSet64 / 1MB, 3))
-        $vs.Add("PROCCPU", [math]::Round([System.Diagnostics.Process]::GetCurrentProcess().CPU, 3))
+        If ( $needsProcessStats ) {
+            $proc = [System.Diagnostics.Process]::GetCurrentProcess()
+            $vs.Add("PROCRAM", [math]::Round($proc.WorkingSet64 / 1MB, 3))
+            $vs.Add("PROCCPU", [math]::Round($proc.CPU, 3))
+        }
 
         $pattern = ($vs.Keys | ForEach-Object {
             [regex]::Escape($_)
