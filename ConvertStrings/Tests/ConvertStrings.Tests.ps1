@@ -2,6 +2,40 @@ BeforeAll {
     Import-Module "$PSScriptRoot/../ConvertStrings" -Force
 }
 
+Describe "Get-RandomString" {
+
+    It "Always returns exactly the requested length, only from the chosen character sets" {
+        $strings = 1..500 | ForEach-Object { Get-RandomString -Length 24 -ExcludeUpperCase -ExcludeSpecialChars }
+        $strings | ForEach-Object { $_.Length | Should -Be 24 }
+        $strings | ForEach-Object { $_ | Should -MatchExactly '^[0-9a-z]+$' }
+    }
+
+    It "Does not repeat values when called many times in a row (used for the oAuth state)" {
+        $strings = 1..500 | ForEach-Object { Get-RandomString -Length 24 }
+        @( $strings | Select-Object -Unique ).Count | Should -Be 500
+    }
+
+    It "Uses all digits including 7" {
+        ( Get-RandomString -Length 2000 -ExcludeLowerCase -ExcludeUpperCase -ExcludeSpecialChars ) | Should -Match '7'
+    }
+
+    It "Uses only the allowed characters when all sets are excluded" {
+        Get-RandomString -Length 50 -AllowedCharacters @("a","*") -ExcludeNumbers -ExcludeLowerCase -ExcludeUpperCase -ExcludeSpecialChars |
+            Should -MatchExactly '^[a*]{50}$'
+    }
+
+    It "Returns one string per length from the pipeline" {
+        $strings = 10, 20 | Get-RandomString
+        $strings[0].Length | Should -Be 10
+        $strings[1].Length | Should -Be 20
+    }
+
+    It "Throws when no characters are left" {
+        { Get-RandomString -Length 5 -ExcludeNumbers -ExcludeLowerCase -ExcludeUpperCase -ExcludeSpecialChars } | Should -Throw "*No characters left*"
+    }
+
+}
+
 Describe "Convert-XMLtoPSObject" {
 
     It "Converts a simple element into a NoteProperty" {
