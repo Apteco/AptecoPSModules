@@ -1,0 +1,44 @@
+@{
+RootModule = 'SystemMonitor.psm1'
+ModuleVersion = '0.0.1'
+GUID = 'b718ca23-dcac-4df1-811b-f52dfe9f2fea'
+Author = 'florian.von.bracht@apteco.de'
+CompanyName = 'Apteco GmbH'
+Copyright = '(c) 2026 Apteco GmbH. All rights reserved.'
+Description = 'Apteco PS Modules - SystemMonitor
+Runs daily and weekly maintenance checks (SQL and PowerShell) on an Apteco system,
+logs the results with WriteLog and notifies via PSNotify when a check fails.
+Register-SystemMonitorTask creates the Windows scheduled task to run them regularly.
+Have a look at the GitHub repository for more information: https://github.com/Apteco/AptecoPSModules/tree/main/SystemMonitor
+'
+PowerShellVersion = '5.1'
+RequiredModules = @(
+    @{ ModuleName = 'WriteLog'; ModuleVersion = '0.11.0' }
+    'PSNotify'
+    'powershell-yaml'
+)
+FunctionsToExport = @(
+    'Invoke-SystemMonitor'
+    'Register-SystemMonitorTask'
+)
+CmdletsToExport = @()
+VariablesToExport = @()
+AliasesToExport = @()
+PrivateData = @{
+    PSData = @{
+        Tags = @("PSEdition_Desktop", "PSEdition_Core", "Windows", "Apteco")
+        LicenseUri = 'https://gist.github.com/gitfvb/58930387ee8677b5ccef93ffc115d836'
+        ProjectUri = 'https://github.com/Apteco/AptecoPSModules/tree/main/SystemMonitor'
+        IconUri = 'https://www.apteco.de/sites/default/files/favicon_3.ico'
+        ReleaseNotes = '
+0.0.1 Initial release: daily/weekly checks from the Checks folder configured by a YAML settings file,
+      job queue cleanup, archive log csv, IIS certificate expiry, Orbit and WriteLog log rotation,
+      watcher for new WARNING/ERROR lines in WriteLog logs and free disk space (Frequent schedule),
+      FastStats build checks (load date, build log problems, dated build log cleanup),
+      index reorganization, DeletionControl duplicates, JourneyHistory truncation, delivery message
+      shortening, failed delivery job sizes, single checks via -Check,
+      PSNotify notification on failed checks, scheduled task registration
+'
+    }
+}
+}
