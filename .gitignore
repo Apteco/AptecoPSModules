@@ -4,6 +4,8 @@
 *.json
 *.zip
 *_archive*
+# ...but not the SystemMonitor checks, e.g. 20_archivelog_daily_counts.ps1
+!SystemMonitor/SystemMonitor/Checks/**
 tests.ps1
 *.db
 *.csv

@@ -1,0 +1,100 @@
+# SystemMonitor settings
+# Register-SystemMonitorTask copies this file to %ProgramData%\AptecoPSModules\SystemMonitor\settings.yaml
+# when it does not exist yet. Remove a section to skip its check.
+
+sqlServer: localhost                  # SQL Server instance, Windows authentication
+database: WS_DB01                     # FastStats web service database, used by the *.sql checks
+notificationGroup: ""                 # PSNotify group informed about failed checks, empty = no notification
+logfile: C:\ProgramData\AptecoPSModules\SystemMonitor\systemmonitor.log
+csvFolder: C:\ProgramData\AptecoPSModules\SystemMonitor   # all csv files of the checks, empty = folder of the logfile
+
+# Always on, daily csv files in csvFolder: failed_delivery_jobs_daily.csv (PS_LISTFAILEDDELIVERIES job sizes),
+# disk_space_daily.csv, database_sizes_daily.csv and table_sizes_daily.csv (all user databases on sqlServer)
+
+# Daily: appends the number of archived records per day (ArchiveLog.DeletedOn) to archivelog_daily.csv
+archiveLog:
+  database: AR_DB01
+
+# Daily, per FastStats system: logs the last LoadDate of dbo.SystemInfo (in database) and fails when it is older than
+# maxLoadAgeDays; fails with new problem lines in build_log.txt/DataBuilderLog.txt; writes faststats_builds_daily.csv;
+# deletes files with a date in their name older than retentionDays in logFolder, but keeps the newest keepLastFiles (3) of
+# each kind (fs32svrMsg..., DB01-....xml, ...). Let the Daily task start after the build.
+# Optional per system: loadDateFormat (ddMMyy), problemFiles, keepLastFiles, problemPattern (default
+# '(?i)\t(error|fatal)\s*\t|\bbuild (process )?(failed|cancelled)\b|\bexception\b': the ERROR/FATAL column of build_log.txt,
+# failed/cancelled builds and exceptions, not WARNING lines; write it in single quotes, in double quotes YAML turns \b into a backspace)
+faststatsBuilds:
+  - system: DB01                             # Name in dbo.SystemInfo
+    logFolder: C:\FastStats\Build\DB01\log   # default C:\FastStats\Build\<system>\log
+    maxLoadAgeDays: 1
+    retentionDays: 30
+
+# Daily: fails when a certificate bound to IIS/HTTP.sys expires within warnDays
+sslCertificates:
+  warnDays: 30
+
+# Daily: deletes Orbit RollingFile logs (Serilog pathFormat in each appsettings.json) older than retentionDays
+orbitLogs:
+  retentionDays: 30
+  appSettingsFiles:
+    - C:\inetpub\wwwroot\OrbitAPI\appsettings.json
+
+# Daily: empties dbo.JourneyHistory (TRUNCATE TABLE) in this PeopleStage database, remove the # to enable
+#journeyHistory:
+#  database: PS_DB01
+
+# Weekly: cuts DeliveryJobSummary.Messages to 2000 characters for errored/cancelled deliveries with
+# more than 2,000,000 characters in this FastStats web service database (the delivery tables are there, not in PeopleStage),
+# remove the # to enable
+#deliveryMessages:
+#  database: WS_DB01
+
+# Daily: deletes duplicate rows (same TableName/TableId, lowest Id is kept) from dbo.DeletionControl
+# in this PeopleStage database, remove the # to enable
+#deletionControl:
+#  database: PS_DB01
+
+# Weekly: deletes the rows of dbo.Deletions in this PeopleStage staging database that belong to checkpoints
+# older than keepMonths (default 6), in batches of 50000, remove the # to enable
+#stagingDeletions:
+#  database: PS_DB01_Staging
+#  keepMonths: 6
+
+# Weekly: reorganizes fragmented indexes (more than 100 pages, at least minFragmentation %), smallest
+# tables first, no new index is started after maxMinutes. Remove the # to enable
+#indexMaintenance:
+#  minFragmentation: 5
+#  maxMinutes: 120
+#  databases:
+#    - WS_DB01
+#    - RS_DB01
+#    - OB_DB01
+#    - fs_config
+#    - AR_DB01
+#    - PS_DB01
+
+# Weekly: reports non-clustered indexes of at least minSizeMB that were not read for unusedDays or never
+# (since the last SQL Server start) to the log and unused_indexes.csv, nothing is dropped. notify: true also sends the list.
+# Remove the # to enable
+#unusedIndexes:
+#  minSizeMB: 100
+#  unusedDays: 30
+#  notify: false
+#  databases:
+#    - WS_DB01
+#    - PS_DB01
+
+# Frequent: notifies when a local fixed drive has less than minFreeGB free, again every remindHours while it stays low
+diskSpace:
+  minFreeGB: 20
+  remindHours: 24
+
+# Weekly: rotates the SystemMonitor logfile and these WriteLog logfiles: name.log -> name.1.log ... name.<keep>.log
+logRotation:
+  keep: 8
+  files: []
+
+# Frequent: notifies about new WARNING/ERROR lines in these WriteLog logfiles (wildcards allowed)
+# A file is watched from the first run on, older entries are not reported. The SystemMonitor log is skipped.
+logWatch:
+  severities: [ WARNING, ERROR ]
+  files: []
