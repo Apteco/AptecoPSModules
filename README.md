@@ -19,6 +19,7 @@ Name|Type|Repository/<br/>Version|Platform|Tests|Downloads|
 [MeasureRows](MeasureRows/)|Module|[![PowerShell Gallery Version (including pre-releases)](https://img.shields.io/powershellgallery/v/MeasureRows)](https://www.powershellgallery.com/packages/MeasureRows)|[![PowerShell Gallery Platform Support](https://img.shields.io/powershellgallery/p/MeasureRows)](https://www.powershellgallery.com/packages/MeasureRows)<br/>![Minimum Supported PowerShell Version](https://img.shields.io/badge/PowerShell-5.1-blue.svg)<br/>![Minimum Supported PowerShell Core Version](https://img.shields.io/badge/PSCore-7.0-blue.svg)|[![Pester Testing](https://img.shields.io/github/actions/workflow/status/Apteco/AptecoPSModules/measurerows.tests.yml?branch=dev&label=Pester)](https://github.com/Apteco/AptecoPSModules/actions/workflows/measurerows.tests.yml)|[![PowerShell Gallery](https://img.shields.io/powershellgallery/dt/MeasureRows)](https://www.powershellgallery.com/packages/MeasureRows)
 [MergeHashtable](MergeHashtable/)|Module|[![PowerShell Gallery Version (including pre-releases)](https://img.shields.io/powershellgallery/v/MergeHashtable)](https://www.powershellgallery.com/packages/MergeHashtable)|[![PowerShell Gallery Platform Support](https://img.shields.io/powershellgallery/p/MergeHashtable)](https://www.powershellgallery.com/packages/MergeHashtable)<br/>![Minimum Supported PowerShell Version](https://img.shields.io/badge/PowerShell-5.1-blue.svg)||[![PowerShell Gallery](https://img.shields.io/powershellgallery/dt/MergeHashtable)](https://www.powershellgallery.com/packages/MergeHashtable)
 [MergePSCustomObject](MergePSCustomObject/)|Module|[![PowerShell Gallery Version (including pre-releases)](https://img.shields.io/powershellgallery/v/MergePSCustomObject)](https://www.powershellgallery.com/packages/MergePSCustomObject)|[![PowerShell Gallery Platform Support](https://img.shields.io/powershellgallery/p/MergePSCustomObject)](https://www.powershellgallery.com/packages/MergePSCustomObject)<br/>![Minimum Supported PowerShell Version](https://img.shields.io/badge/PowerShell-5.1-blue.svg)||[![PowerShell Gallery](https://img.shields.io/powershellgallery/dt/MergePSCustomObject)](https://www.powershellgallery.com/packages/MergePSCustomObject)
+[SystemMonitor](SystemMonitor/)|Module|[![PowerShell Gallery Version (including pre-releases)](https://img.shields.io/powershellgallery/v/SystemMonitor)](https://www.powershellgallery.com/packages/SystemMonitor)|[![PowerShell Gallery Platform Support](https://img.shields.io/powershellgallery/p/SystemMonitor)](https://www.powershellgallery.com/packages/SystemMonitor)<br/>![Minimum Supported PowerShell Version](https://img.shields.io/badge/PowerShell-5.1-blue.svg)<br/>![Minimum Supported PowerShell Core Version](https://img.shields.io/badge/PSCore-7.0-blue.svg)|[![Pester Testing](https://img.shields.io/github/actions/workflow/status/Apteco/AptecoPSModules/systemmonitor.tests.yml?branch=dev&label=Pester)](https://github.com/Apteco/AptecoPSModules/actions/workflows/systemmonitor.tests.yml)|[![PowerShell Gallery](https://img.shields.io/powershellgallery/dt/SystemMonitor)](https://www.powershellgallery.com/packages/SystemMonitor)
 [SyncExtractOptions](SyncExtractOptions/)|Script|[![PowerShell Gallery Version (including pre-releases)](https://img.shields.io/powershellgallery/v/SyncExtractOptions)](https://www.powershellgallery.com/packages/SyncExtractOptions)|[![PowerShell Gallery Platform Support](https://img.shields.io/powershellgallery/p/SyncExtractOptions)](https://www.powershellgallery.com/packages/SyncExtractOptions)<br/>![Minimum Supported PowerShell Version](https://img.shields.io/badge/PowerShell-5.1-blue.svg)||[![PowerShell Gallery](https://img.shields.io/powershellgallery/dt/SyncExtractOptions)](https://www.powershellgallery.com/packages/SyncExtractOptions)
 [WriteLog](WriteLog/)|Module|[![PowerShell Gallery Version (including pre-releases)](https://img.shields.io/powershellgallery/v/WriteLog)](https://www.powershellgallery.com/packages/WriteLog)|[![PowerShell Gallery Platform Support](https://img.shields.io/powershellgallery/p/WriteLog)](https://www.powershellgallery.com/packages/WriteLog)<br/>![Minimum Supported PowerShell Version](https://img.shields.io/badge/PowerShell-5.1-blue.svg)|[![Pester Testing](https://img.shields.io/github/actions/workflow/status/Apteco/AptecoPSModules/writelog.tests.yml?branch=dev&label=Pester)](https://github.com/Apteco/AptecoPSModules/actions/workflows/writelog.tests.yml)|[![PowerShell Gallery](https://img.shields.io/powershellgallery/dt/WriteLog)](https://www.powershellgallery.com/packages/WriteLog)
 [Install-Dependencies](Install-Dependencies/)<br/>(current migration to InstallDependency)|Script|[![PowerShell Gallery Version (including pre-releases)](https://img.shields.io/powershellgallery/v/Install-Dependencies)](https://www.powershellgallery.com/packages/Install-Dependencies)|[![PowerShell Gallery Platform Support](https://img.shields.io/powershellgallery/p/Install-Dependencies)](https://www.powershellgallery.com/packages/Install-Dependencies)<br/>![Minimum Supported PowerShell Version](https://img.shields.io/badge/PowerShell-5.1-blue.svg)||[![PowerShell Gallery](https://img.shields.io/powershellgallery/dt/Install-Dependencies)](https://www.powershellgallery.com/packages/Install-Dependencies)
@@ -324,6 +325,19 @@ Close-SqlConnection
 
 But there is much more. Just go to that subdirectory to view the [README](SqlPipeline/) file.
 
+## SystemMonitor
+
+Runs maintenance checks on an Apteco system daily, weekly and every few minutes, logs them with WriteLog, writes csv histories (disk space, database and table sizes, archive counts, ...) and notifies via PSNotify when a check fails: job queue cleanup, IIS certificate expiry, Orbit log cleanup, log rotation, a watcher for new WARNING/ERROR lines in WriteLog logs, free disk space, index reorganization, unused index report and PeopleStage cleanups. Checks are files in a folder, configured by one YAML settings file.
+
+```PowerShell
+Register-SystemMonitorTask -Schedule Daily -At "03:00"
+Register-SystemMonitorTask -Schedule Weekly -DayOfWeek Sunday -At "04:00"
+Register-SystemMonitorTask -Schedule Frequent -RepeatMinutes 15
+Invoke-SystemMonitor -Check "70_disk_space_daily"
+```
+
+Click on the folder for more information.
+
 ## TestCredential
 
 This module helps you to test credentials before you use them. By default, this module asks 3x times before cancelling. It delivers a `$true` or `$false` back.
@@ -376,6 +390,8 @@ Then the logfile getting written looks like
 ```
 
 separated by tabs.
+
+Trim logs with `Resize-Logfile -RowsToKeep 200000` or rotate them with `Invoke-LogfileRotation -Keep 7` (`name.log` -> `name.1.log` ... `name.7.log`).
 
 Click on the folder for more information.
 
