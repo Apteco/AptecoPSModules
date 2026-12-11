@@ -5,7 +5,7 @@
 RootModule = 'WriteLog.psm1'
 
 # Die Versionsnummer dieses Moduls
-ModuleVersion = '0.10.5'
+ModuleVersion = '0.11.0'
 
 # Unterstützte PSEditions
 # CompatiblePSEditions = @()
@@ -95,7 +95,8 @@ FunctionsToExport = @(
     "Set-ProcessId"
     
     "Resize-Logfile"
-    
+    "Invoke-LogfileRotation"
+
     "Get-LogfileOverride"
     "Get-ProcessIdOverride"
     
@@ -149,6 +150,7 @@ PrivateData = @{
 
         # 'ReleaseNotes' des Moduls
         ReleaseNotes = '
+0.11.0 Added Invoke-LogfileRotation to rotate one or more logfiles (name.log -> name.1.log ... name.<Keep>.log)
 0.10.5 Fix: Resize-Logfile -All/-Path no longer errors on a logfile that was not written yet
        Fix: Resize-Logfile writes its temp file next to the log and replaces it in one move (no window without a logfile)
        Fix: Module import on MacOS (temp path now via [System.IO.Path]::GetTempPath())
