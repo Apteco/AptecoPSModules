@@ -88,6 +88,20 @@ Describe "Invoke-SystemMonitor" {
         Should -Invoke -ModuleName SystemMonitor Send-GroupNotification -Times 1 -ParameterFilter { $Name -eq "Ops" -and $Message -match "10_broken.ps1: disk is full" }
     }
 
+    It "Keeps going after a failed check when the global ErrorActionPreference is Stop, as in GitHub Actions or scripts" {
+        # Write-Log in the WriteLog module follows the global preference, not -ErrorAction of Invoke-SystemMonitor
+        $before = $global:ErrorActionPreference
+        try {
+            $global:ErrorActionPreference = "Stop"
+            $result = Invoke-SystemMonitor -Schedule Weekly -ChecksPath $checks -SettingsFile (New-TestSettings) -ErrorAction SilentlyContinue -WarningAction SilentlyContinue
+        } finally {
+            $global:ErrorActionPreference = $before
+        }
+        $result.Success | Should -Be @( $false, $true )
+        Should -Invoke -ModuleName SystemMonitor Send-GroupNotification -Times 1
+        Get-Content (Join-Path $TestDrive "monitor.log") -Raw | Should -Match "\tERROR\t\[10_broken\] Failed after \d+s: disk is full"
+    }
+
     It "Sends nothing without a notification group" {
         $settings = New-TestSettings
         (Get-Content $settings) -replace "notificationGroup: Ops", 'notificationGroup: ""' | Set-Content $settings

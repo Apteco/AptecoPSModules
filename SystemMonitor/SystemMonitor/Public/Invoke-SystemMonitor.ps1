@@ -119,7 +119,12 @@ function Invoke-SystemMonitor {
             Write-Log -Message "[$( $checkFile.BaseName )] Finished in $( [int]$stopwatch.Elapsed.TotalSeconds )s" -Severity INFO
         } catch {
             $errorMessage = $_.Exception.Message
-            Write-Log -Message "[$( $checkFile.BaseName )] Failed after $( [int]$stopwatch.Elapsed.TotalSeconds )s: $( $errorMessage )" -Severity ERROR
+            # ERROR in the log, but a warning on the console: Write-Log's Write-Error follows the global
+            # $ErrorActionPreference (not this function's -ErrorAction), so with 'Stop' it would end the run here,
+            # before the other checks and the notification. The run ends with one Write-Error below
+            $failMessage = "[$( $checkFile.BaseName )] Failed after $( [int]$stopwatch.Elapsed.TotalSeconds )s: $( $errorMessage )"
+            Write-Log -Message $failMessage -Severity ERROR -WriteToHostToo $false
+            Write-Warning -Message $failMessage
         }
 
         $results.Add([PSCustomObject]@{
@@ -140,7 +145,9 @@ function Invoke-SystemMonitor {
                 -Subject "SystemMonitor $( $runName ) on $( $env:COMPUTERNAME ): $( $failed.Count ) check(s) failed" `
                 -Message (( $failed | ForEach-Object { "$( $_.Check ): $( $_.Error )" } ) -join "`n")
         } catch {
-            Write-Log -Message "Notification to group '$( $Settings.notificationGroup )' failed: $( $_.Exception.Message )" -Severity ERROR
+            $failMessage = "Notification to group '$( $Settings.notificationGroup )' failed: $( $_.Exception.Message )"
+            Write-Log -Message $failMessage -Severity ERROR -WriteToHostToo $false   # see the check failures above
+            Write-Warning -Message $failMessage
         }
     }
 

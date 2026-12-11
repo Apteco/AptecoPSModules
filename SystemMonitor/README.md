@@ -188,7 +188,7 @@ Get-ChildItem "$( (Get-Module SystemMonitor -ListAvailable)[0].ModuleBase )\Chec
 Unregister-ScheduledTask -TaskName "SystemMonitor Daily" -Confirm:$false
 ```
 
-- When checks fail, one message listing them is sent to the group, and the run ends with an error, so the task's last run result shows the failure.
+- When checks fail, one message listing them is sent to the group, and the run ends with an error, so the task's last run result shows the failure. Each failed check is an `ERROR` line in the log and a warning on the console, so the run goes on to the other checks and the notification even when the caller has `$ErrorActionPreference = 'Stop'`.
 - Use another settings file with `-SettingsFile` and your own checks folder with `-ChecksPath` (with `Daily`, `Weekly` and/or `Frequent` subfolders).
 - Without `-Credential`, the task runs as the current user without a stored password (S4U). That only reaches local resources: pass `-Credential` when the SQL Server is on another machine.
 
