@@ -1,5 +1,6 @@
 # Cuts DeliveryJobSummary.Messages to 2000 characters for errored/cancelled deliveries whose
-# last summary has more than 2,000,000 characters, in the PeopleStage database deliveryMessages.database
+# last summary has more than 2,000,000 characters, in deliveryMessages.database: the FastStats web service
+# database (WS_...), the delivery tables are not in the PeopleStage database
 # Opt-in: only runs when the deliveryMessages section is in the settings
 
 If ( $null -eq $Settings.deliveryMessages ) {

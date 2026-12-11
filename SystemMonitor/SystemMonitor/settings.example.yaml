@@ -17,9 +17,11 @@ archiveLog:
 
 # Daily, per FastStats system: logs the last LoadDate of dbo.SystemInfo (in database) and fails when it is older than
 # maxLoadAgeDays; fails with new problem lines in build_log.txt/DataBuilderLog.txt; writes faststats_builds_daily.csv;
-# deletes files with a date in their name older than retentionDays in logFolder. Let the Daily task start after the build.
-# Optional per system: loadDateFormat (ddMMyy), problemFiles, problemPattern (default '(?i)\b(error|fatal|exception|failed)\b',
-# write it in single quotes, in double quotes YAML turns \b into a backspace)
+# deletes files with a date in their name older than retentionDays in logFolder, but keeps the newest keepLastFiles (3) of
+# each kind (fs32svrMsg..., Charity-....log, ...). Let the Daily task start after the build.
+# Optional per system: loadDateFormat (ddMMyy), problemFiles, keepLastFiles, problemPattern (default
+# '(?i)\t(error|fatal)\s*\t|\bbuild (process )?(failed|cancelled)\b|\bexception\b': the ERROR/FATAL column of build_log.txt,
+# failed/cancelled builds and exceptions, not WARNING lines; write it in single quotes, in double quotes YAML turns \b into a backspace)
 faststatsBuilds:
   - system: DB01                             # Name in dbo.SystemInfo
     logFolder: C:\FastStats\Build\DB01\log   # default C:\FastStats\Build\<system>\log
@@ -41,14 +43,21 @@ orbitLogs:
 #  database: PS_DB01
 
 # Weekly: cuts DeliveryJobSummary.Messages to 2000 characters for errored/cancelled deliveries with
-# more than 2,000,000 characters in this PeopleStage database, remove the # to enable
+# more than 2,000,000 characters in this FastStats web service database (the delivery tables are there, not in PeopleStage),
+# remove the # to enable
 #deliveryMessages:
-#  database: PS_DB01
+#  database: WS_DB01
 
 # Daily: deletes duplicate rows (same TableName/TableId, lowest Id is kept) from dbo.DeletionControl
 # in this PeopleStage database, remove the # to enable
 #deletionControl:
 #  database: PS_DB01
+
+# Weekly: deletes the rows of dbo.Deletions in this PeopleStage staging database that belong to checkpoints
+# older than keepMonths (default 6), in batches of 50000, remove the # to enable
+#stagingDeletions:
+#  database: PS_DB01_Staging
+#  keepMonths: 6
 
 # Weekly: reorganizes fragmented indexes (more than 100 pages, at least minFragmentation %), smallest
 # tables first, no new index is started after maxMinutes. Remove the # to enable

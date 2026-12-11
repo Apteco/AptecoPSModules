@@ -2,6 +2,10 @@
 -- The database comes from Invoke-SystemMonitor -Database
 SET NOCOUNT ON;
 SET XACT_ABORT ON;   -- on any error: roll back the current batch and stop
+-- CHECKPOINT between batches only frees the log in SIMPLE recovery (FULL needs log backups) and needs db_owner,
+-- db_backupoperator or sysadmin; otherwise it is left out and SQL Server checkpoints on its own
+DECLARE @checkpoint bit = CASE WHEN CAST(DATABASEPROPERTYEX(DB_NAME(), 'Recovery') AS nvarchar(60)) = N'SIMPLE'
+    AND (IS_MEMBER('db_owner') = 1 OR IS_MEMBER('db_backupoperator') = 1 OR IS_SRVROLEMEMBER('sysadmin') = 1) THEN 1 ELSE 0 END;
 
 -- Same cutoff as DATEDIFF(DAY, TimeAdded, GETDATE()) >= 30
 DECLARE @cutoff  datetime = DATEADD(DAY, -29, CAST(GETDATE() AS date));
@@ -42,7 +46,7 @@ BEGIN
         SET @totalJobs += @@ROWCOUNT;
     COMMIT;
 
-    CHECKPOINT;   -- SIMPLE recovery; with FULL recovery run BACKUP LOG every few batches instead
+    IF @checkpoint = 1 CHECKPOINT;   -- see @checkpoint above
 
     RAISERROR('Jobs: %I64d | Commands: %I64d | Results: %I64d', 0, 1,
               @totalJobs, @totalCmd, @totalRes) WITH NOWAIT;

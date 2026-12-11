@@ -28,17 +28,25 @@ foreach ( $binding in $bindings ) {
     If ( [String]::IsNullOrEmpty($store) ) {
         $store = "MY"
     }
+    # Newer Windows versions name the keys with a GUID and keep hostname:port / ip:port in a value
+    $name = $binding.GetValue("HostnamePort")
+    If ( [String]::IsNullOrEmpty($name) ) {
+        $name = $binding.GetValue("IpPort")
+    }
+    If ( [String]::IsNullOrEmpty($name) ) {
+        $name = $binding.PSChildName
+    }
 
     $cert = Get-Item -Path "Cert:\LocalMachine\$( $store )\$( $thumbprint )" -ErrorAction SilentlyContinue
     If ( $null -eq $cert ) {
-        $problems.Add("$( $binding.PSChildName ): certificate $( $thumbprint ) not found in LocalMachine\$( $store )")
+        $problems.Add("$( $name ): certificate $( $thumbprint ) not found in LocalMachine\$( $store )")
         continue
     }
 
     $daysLeft = [int][Math]::Floor(( $cert.NotAfter - [DateTime]::Now ).TotalDays)
-    "$( $binding.PSChildName ): $( $cert.Subject ) valid until $( $cert.NotAfter.ToString("yyyy-MM-dd") ) ($( $daysLeft ) days)"
+    "$( $name ): $( $cert.Subject ) valid until $( $cert.NotAfter.ToString("yyyy-MM-dd") ) ($( $daysLeft ) days)"
     If ( $daysLeft -lt $warnDays ) {
-        $problems.Add("$( $binding.PSChildName ): $( $cert.Subject ) expires $( $cert.NotAfter.ToString("yyyy-MM-dd") ) ($( $daysLeft ) days left)")
+        $problems.Add("$( $name ): $( $cert.Subject ) expires $( $cert.NotAfter.ToString("yyyy-MM-dd") ) ($( $daysLeft ) days left)")
     }
 
 }

@@ -23,11 +23,14 @@ Until SystemMonitor and WriteLog 0.11.0 are on the PowerShell Gallery, copy the 
 | `SELECT` on `ArchiveLog` (`archiveLog.database`) | archive counts |
 | `SELECT` on `SystemInfo` (`database`) | FastStats builds |
 | `ALTER` on `JourneyHistory` | JourneyHistory truncate |
-| `SELECT`/`UPDATE` on `DeliveryActionState`/`DeliveryJobSummary` | delivery message shortening |
+| `SELECT`/`UPDATE` on `DeliveryActionState`/`DeliveryJobSummary` (`deliveryMessages.database`, the web service database) | delivery message shortening |
 | `SELECT`/`DELETE` on `DeletionControl` | DeletionControl duplicates |
+| `SELECT` on `CheckPoint`, `DELETE` on `Deletions` (`stagingDeletions.database`) | staging Deletions cleanup |
 | `ALTER` on the tables | index reorganization |
 | `VIEW DATABASE STATE` | database and table sizes, index reorganization |
 | `VIEW SERVER STATE` | unused indexes |
+
+  The job queue cleanups run `CHECKPOINT` between their batches only when the database uses SIMPLE recovery and the account is `db_owner`, `db_backupoperator` or sysadmin; otherwise they leave it out (no extra rights needed, SQL Server checkpoints on its own; with FULL recovery only log backups free the log).
 
 - **Local**: write access to `%ProgramData%\AptecoPSModules\SystemMonitor` (or `logfile`/`csvFolder`), delete access to the Orbit log folders, the FastStats build log folders and the files in `logRotation.files`, read access to the files in `logWatch.files`.
 
@@ -35,8 +38,8 @@ Until SystemMonitor and WriteLog 0.11.0 are on the PowerShell Gallery, copy the 
 
 | | Checks |
 |---|---|
-| **Changes data, active as soon as the task runs** | job queue cleanup (daily, jobs older than 30 days), orphaned job queue results/commands (weekly), Orbit log files older than `retentionDays` (daily, when `orbitLogs` is set, as in the example), dated FastStats build log files older than `retentionDays` (daily, when `faststatsBuilds` is set, as in the example), rotation of the SystemMonitor log and `logRotation.files` (weekly) |
-| **Changes data, opt-in** (commented out in the example) | JourneyHistory truncate, delivery message shortening, DeletionControl duplicates, index reorganization |
+| **Changes data, active as soon as the task runs** | job queue cleanup (daily, jobs older than 30 days), orphaned job queue results/commands (weekly), Orbit log files older than `retentionDays` (daily, when `orbitLogs` is set, as in the example), dated FastStats build log files older than `retentionDays`, except the newest 3 of each kind (daily, when `faststatsBuilds` is set, as in the example), rotation of the SystemMonitor log and `logRotation.files` (weekly) |
+| **Changes data, opt-in** (commented out in the example) | JourneyHistory truncate, delivery message shortening, DeletionControl duplicates, staging Deletions cleanup, index reorganization |
 | **Read only** | everything else: csv histories, certificates, disk space, log watcher, unused index report |
 
 Running single checks by hand with `-Check` changes data the same way, there is no dry run.
@@ -45,7 +48,7 @@ Running single checks by hand with `-Check` changes data the same way, there is 
 
 All settings live in one YAML file, by default `%ProgramData%\AptecoPSModules\SystemMonitor\settings.yaml`. `Register-SystemMonitorTask` creates it from [settings.example.yaml](SystemMonitor/settings.example.yaml) when it does not exist yet.
 
-Checks with their own section only run when that section is set: `archiveLog`, `faststatsBuilds`, `orbitLogs`, `journeyHistory`, `deliveryMessages`, `deletionControl`, `indexMaintenance`, `unusedIndexes`, `diskSpace`, `logWatch`. All other checks always run, `sslCertificates` and `logRotation` only adjust their defaults.
+Checks with their own section only run when that section is set: `archiveLog`, `faststatsBuilds`, `orbitLogs`, `journeyHistory`, `deliveryMessages`, `deletionControl`, `stagingDeletions`, `indexMaintenance`, `unusedIndexes`, `diskSpace`, `logWatch`. All other checks always run, `sslCertificates` and `logRotation` only adjust their defaults.
 
 ```yaml
 sqlServer: localhost                  # SQL Server instance, Windows authentication
@@ -62,8 +65,9 @@ faststatsBuilds:                      # one entry per FastStats system
     logFolder: C:\FastStats\Build\DB01\log   # default C:\FastStats\Build\<system>\log
     maxLoadAgeDays: 1                 # notify when LoadDate is older
     retentionDays: 30                 # delete dated log files older than this
+    keepLastFiles: 3                  # but keep the newest 3 dated files of each kind, even when older
     # loadDateFormat: ddMMyy, problemFiles: [ build_log.txt, DataBuilderLog.txt ],
-    # problemPattern: '(?i)\b(error|fatal|exception|failed)\b'   (single quotes!)
+    # problemPattern: '(?i)\t(error|fatal)\s*\t|\bbuild (process )?(failed|cancelled)\b|\bexception\b'   (single quotes!)
 
 sslCertificates:
   warnDays: 30
@@ -77,10 +81,14 @@ journeyHistory:                       # opt-in, commented out in the example
   database: PS_DB01
 
 deliveryMessages:                     # opt-in, commented out in the example
-  database: PS_DB01
+  database: WS_DB01                   # web service database, the delivery tables are not in PeopleStage
 
 deletionControl:                      # opt-in, commented out in the example
   database: PS_DB01
+
+stagingDeletions:                     # opt-in, commented out in the example
+  database: PS_DB01_Staging
+  keepMonths: 6                       # delete the dbo.Deletions rows of checkpoints older than this
 
 indexMaintenance:                     # opt-in, commented out in the example
   minFragmentation: 5
@@ -139,10 +147,10 @@ Every `*.sql` and `*.ps1` file in `Checks/Daily`, `Checks/Weekly` or `Checks/Fre
 | Daily | `05_failed_delivery_job_sizes.ps1` | Appends `Date;Jobs;AvgUncompressedLength;AvgResultMB;MaxResultMB` per day for `PS_LISTFAILEDDELIVERIES` jobs in the job queue to `failed_delivery_jobs_daily.csv`. Growing sizes point to unshortened delivery messages (see `40_shorten_delivery_messages`). Same csv logic as the archive counts, runs before the job queue cleanup |
 | Daily | `10_cleanup_old_jobqueue.sql` | Deletes jobs older than 30 days with their commands and results, up to 1,000,000 jobs per run, in batches of 5000 |
 | Daily | `20_archivelog_daily_counts.ps1` | Appends `Date;Archived` per day from `dbo.ArchiveLog` (`DeletedOn`) in `archiveLog.database` to `archivelog_daily.csv`. Continues after the last date in the csv, reads the whole table when there is no csv yet, never writes today, writes 0 for a yesterday without archiving |
-| Daily | `25_faststats_builds.ps1` | Per system in `faststatsBuilds`: logs the last `LoadDate` of `dbo.SystemInfo` (in `database`, format `loadDateFormat`, default `ddMMyy`) and fails when it is more than `maxLoadAgeDays` (default 1) days ago. Fails with the lines matching `problemPattern` in `problemFiles` (default `build_log.txt`, `DataBuilderLog.txt`), but only when a file changed since its last scan, so one build is reported once. Appends a row per system to `faststats_builds_daily.csv`. Let the Daily task start after the nightly build, otherwise it sees the build of the day before |
+| Daily | `25_faststats_builds.ps1` | Per system in `faststatsBuilds`: logs the last `LoadDate` of `dbo.SystemInfo` (in `database`, format `loadDateFormat`, default `ddMMyy`) and fails when it is more than `maxLoadAgeDays` (default 1) days ago. Fails with the lines matching `problemPattern` in `problemFiles` (default `build_log.txt`, `DataBuilderLog.txt`), but only in the lines written since the last scan, so one build is reported once: `build_log.txt` keeps growing over all builds, a file seen for the first time is only read from its last `Build process starting...`; a rewritten file (`DataBuilderLog.txt`, new first line or shorter) is read from the start. `Name` in `dbo.SystemInfo` may carry trailing blanks (`char(8)`). Appends a row per system to `faststats_builds_daily.csv`. Let the Daily task start after the nightly build, otherwise it sees the build of the day before |
 | Daily | `30_ssl_certificates.ps1` | Fails when a certificate bound to IIS/HTTP.sys (IP and SNI bindings) is missing or expires within `warnDays` |
 | Daily | `40_rotate_orbit_logs.ps1` | Deletes Orbit logs older than `retentionDays`. Folder and file pattern come from the Serilog `RollingFile` sinks (`pathFormat`) in each `appsettings.json`, only files matching that pattern are deleted |
-| Daily | `45_rotate_build_logs.ps1` | Per system in `faststatsBuilds`: deletes files older than `retentionDays` (default 30) in `logFolder`, but only files with a date in their name (`fs32svrMsg20261206-0000.log`, `-20261206-034143.log`, `DB01-20261206.xml`, ...). `build_log.txt`, `DataBuilderLog.txt`, `designer.xml` and other files without a date are kept |
+| Daily | `45_rotate_build_logs.ps1` | Per system in `faststatsBuilds`: deletes files older than `retentionDays` (default 30) in `logFolder`, but only files with a date in their name (`fs32svrMsg20261206-0000.log`, `-20261206-034143.log`, `DB01-20261206.xml`, ...). The newest `keepLastFiles` (default 3) of each kind (same name apart from the numbers) are kept even when they are older, so the logs of the last builds stay when builds stopped. `build_log.txt`, `DataBuilderLog.txt`, `designer.xml` and other files without a date are kept |
 | Daily | `50_truncate_journeyhistory.ps1` | Empties `dbo.JourneyHistory` with `TRUNCATE TABLE` in `journeyHistory.database` and logs how many rows were removed. Only runs when the `journeyHistory` section is set |
 | Daily | `60_delete_deletioncontrol_duplicates.ps1` | Looks for duplicate rows in `dbo.DeletionControl` (same `TableName`/`TableId`) in `deletionControl.database` and logs their number per `TableName`. Only if there are any, they are deleted and the row with the lowest `Id` is kept. Only runs when the `deletionControl` section is set |
 | Daily | `70_disk_space_daily.ps1` | Appends today's `Drive;SizeGB;FreeGB` of every local fixed drive to `disk_space_daily.csv` |
@@ -151,9 +159,10 @@ Every `*.sql` and `*.ps1` file in `Checks/Daily`, `Checks/Weekly` or `Checks/Fre
 | Weekly | `20_delete_orphaned_jobqueuecommands.sql` | Same for `JobQueueCommands` |
 | Weekly | `30_rotate_logs.ps1` | Rotates the SystemMonitor log and `logRotation.files` with WriteLog's `Invoke-LogfileRotation` (`name.log` -> `name.1.log` ... `name.<keep>.log`) |
 | Weekly | `40_shorten_delivery_messages.ps1` | Cuts `DeliveryJobSummary.Messages` to 2000 characters for `Errored`/`Cancelled` deliveries whose last summary has more than 2,000,000 characters, in `deliveryMessages.database`. Only runs when the `deliveryMessages` section is set |
+| Weekly | `45_delete_old_staging_deletions.ps1` | Deletes the rows of `dbo.Deletions` in `stagingDeletions.database` whose `CheckPointId` is below the newest `dbo.[CheckPoint]` older than `keepMonths` (default 6), in batches of 50,000, and logs the progress. Nothing happens when there is no such checkpoint. Only runs when the `stagingDeletions` section is set |
 | Weekly | `50_reorganize_indexes.ps1` | Reorganizes indexes with more than 100 pages and at least `minFragmentation` % (default 5) in `indexMaintenance.databases`, with `LOB_COMPACTION` for tables with MAX columns, smallest tables first. No new index is started after `maxMinutes` (default 120), the rest follows next week. Errors per index or database are collected and notified at the end. Only runs when the `indexMaintenance` section is set |
 | Weekly | `60_report_unused_indexes.ps1` | Reports non-clustered indexes of at least `minSizeMB` (default 100) in `unusedIndexes.databases` that were not read (seek, scan, lookup) for `unusedDays` (default 30) or never, with size, reads, writes and last read, to the log and `unused_indexes.csv` (overwritten each run). Primary keys, unique indexes and unique constraints are left out, nothing is dropped. SQL Server resets these statistics on restart, so the log states since when they count. `notify: true` also sends the list. Needs `VIEW SERVER STATE`. Only runs when the `unusedIndexes` section is set |
-| Frequent | `10_watch_logs.ps1` | Fails with the new `severities` lines (default WARNING/ERROR) in the `logWatch.files` since the last run, so they are sent to the notification group (first 20 lines). The read position per file is kept in `logwatch_state.json` next to the SystemMonitor log; a file seen for the first time is watched from its current end, so old entries are not reported. Only complete lines are read, the SystemMonitor log itself is skipped. Expects WriteLog's default tab-separated format |
+| Frequent | `10_watch_logs.ps1` | Fails with the new `severities` lines (default WARNING/ERROR) in the `logWatch.files` since the last run, so they are sent to the notification group (first 20 lines). The read position per file is kept in `logwatch_state.json` next to the SystemMonitor log; a file seen for the first time is watched from its current end, so old entries are not reported, unless it was created after the last run (e.g. a log with the date in its name): then it is read from its start. Files that no longer exist drop out of the state. Only complete lines are read, the SystemMonitor log itself is skipped. Expects WriteLog's default tab-separated format |
 | Frequent | `20_disk_space.ps1` | Fails when a local fixed drive has less than `minFreeGB` (default 20) free. A low drive is reported once and again every `remindHours` (default 24) while it stays low; the times are kept in `diskspace_state.json` next to the SystemMonitor log |
 
 ## Usage

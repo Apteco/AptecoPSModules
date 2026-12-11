@@ -35,7 +35,8 @@ PrivateData = @{
       job queue cleanup, archive log csv, IIS certificate expiry, Orbit and WriteLog log rotation,
       watcher for new WARNING/ERROR lines in WriteLog logs and free disk space (Frequent schedule),
       FastStats build checks (load date, build log problems, dated build log cleanup),
-      index reorganization, DeletionControl duplicates, JourneyHistory truncation, delivery message
+      disk space, database and table size csvs, unused index report, index reorganization,
+      DeletionControl duplicates, JourneyHistory truncation, staging Deletions cleanup, delivery message
       shortening, failed delivery job sizes, single checks via -Check,
       PSNotify notification on failed checks, scheduled task registration
 '

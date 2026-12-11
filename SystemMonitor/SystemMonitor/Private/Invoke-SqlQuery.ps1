@@ -22,9 +22,14 @@ function Invoke-SqlQuery {
 
     # PRINT/RAISERROR ... WITH NOWAIT progress lands in the log while the script is still running
     # The handler is invoked synchronously on this thread, so it sees $LogPrefix without a closure
+    # 8153 "Null value is eliminated by an aggregate" comes from every SUM/AVG/MAX over a NULL, it is no news
     $connection.add_InfoMessage({
         param($source, $e)
-        Write-Log -Message "[$( $LogPrefix )] $( $e.Message )" -Severity INFO
+        foreach ( $sqlMessage in $e.Errors ) {
+            If ( $sqlMessage.Number -ne 8153 ) {
+                Write-Log -Message "[$( $LogPrefix )] $( $sqlMessage.Message )" -Severity INFO
+            }
+        }
     })
 
     try {

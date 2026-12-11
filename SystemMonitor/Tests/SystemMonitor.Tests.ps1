@@ -9,6 +9,13 @@ BeforeAll {
     Import-Module "$PSScriptRoot/../SystemMonitor" -Force
     $shippedChecks = "$PSScriptRoot/../SystemMonitor/Checks"
 
+    # Safety net for all tests: nothing reaches PSNotify, a SQL Server or the Task Scheduler. Blocks and tests mock these
+    # again where they need them; a call that no mock of theirs covers ends here. Notifications are swallowed (most
+    # tests have failing checks), SQL and task registration fail the check/test, so a missing mock shows up
+    Mock -ModuleName SystemMonitor Send-GroupNotification {}
+    Mock -ModuleName SystemMonitor Invoke-SqlQuery { throw "Invoke-SqlQuery is not mocked for this call: $( $Database ): $( $Query )" }
+    Mock -ModuleName SystemMonitor Register-ScheduledTask { throw "Register-ScheduledTask is not mocked in this test" }
+
     # Writes a settings file and returns its path
     function New-TestSettings {
         param([String]$Extra = "")
@@ -20,6 +27,18 @@ notificationGroup: Ops
 logfile: $( Join-Path $TestDrive "monitor.log" )
 $( $Extra )
 "@
+        $path
+    }
+
+    # Copies the shipped settings.example.yaml with logfile and csvFolder in the TestDrive, so tests never write
+    # to the real %ProgramData%\AptecoPSModules\SystemMonitor, and returns its path
+    function New-ExampleSettings {
+        $folder = Join-Path $TestDrive "example_$( [guid]::NewGuid() )"
+        New-Item -Path $folder -ItemType Directory -Force | Out-Null
+        $path = Join-Path $folder "settings.yaml"
+        ( Get-Content -Path "$PSScriptRoot/../SystemMonitor/settings.example.yaml" -Encoding UTF8 ) `
+            -replace '^logfile:.*', "logfile: $( Join-Path $folder "monitor.log" )" `
+            -replace '^csvFolder:.*', "csvFolder: $( $folder )" | Set-Content -Path $path -Encoding UTF8
         $path
     }
 
@@ -94,6 +113,21 @@ Describe "Invoke-SystemMonitor" {
 
     It "Stops when the settings file is missing" {
         { Invoke-SystemMonitor -Schedule Daily -SettingsFile (Join-Path $TestDrive "nope.yaml") } | Should -Throw "*settings.example.yaml*"
+    }
+
+    It "Stops even with -ErrorAction SilentlyContinue, which would skip a plain throw" {
+        { Invoke-SystemMonitor -Check "nope" -ChecksPath $checks -SettingsFile (New-TestSettings) -ErrorAction SilentlyContinue } | Should -Throw "No check matches*" -ErrorId "CheckNotFound,Invoke-SystemMonitor"
+        { Invoke-SystemMonitor -Schedule Daily -SettingsFile (Join-Path $TestDrive "nope.yaml") -ErrorAction SilentlyContinue } | Should -Throw "*settings.example.yaml*" -ErrorId "SettingsFileNotFound,Invoke-SystemMonitor"
+    }
+
+    It "Stops on a broken or empty settings file instead of running with the default logfile" {
+        $broken = Join-Path $TestDrive "broken.yaml"
+        Set-Content -Path $broken -Encoding UTF8 -Value "sqlServer: testserver`nlogfile: $( Join-Path $TestDrive "broken.log" )`n  database: [unclosed"
+        { Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile $broken -ErrorAction SilentlyContinue } | Should -Throw "*cannot be read*" -ErrorId "SettingsFileInvalid,Invoke-SystemMonitor"
+        $empty = Join-Path $TestDrive "empty.yaml"
+        Set-Content -Path $empty -Encoding UTF8 -Value "# only a comment"
+        { Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile $empty -ErrorAction SilentlyContinue } | Should -Throw "*contains no settings*" -ErrorId "SettingsFileInvalid,Invoke-SystemMonitor"
+        Test-Path (Join-Path $TestDrive "broken.log") | Should -BeFalse
     }
 
 }
@@ -201,6 +235,19 @@ Describe "Check 30_ssl_certificates" {
         $result.Success | Should -BeTrue
     }
 
+    It "Names SNI bindings by HostnamePort when the key is a GUID, as on newer Windows versions" {
+        Mock -ModuleName SystemMonitor Get-ChildItem -ParameterFilter { "$Path" -like "*SslBindingInfo*" } {
+            $binding = [PSCustomObject]@{ PSChildName = "{2a8fee8d-f49d-11f1-ac79-3cecef2260ac}" }
+            $binding | Add-Member -MemberType ScriptMethod -Name GetValue -Value { param($name) @{ SslCertHash = [byte[]]( 0xAB, 0x01 ); SslCertStoreName = "WebHosting"; HostnamePort = "orbit.example:443" }[$name] }
+            $binding
+        }
+        Mock -ModuleName SystemMonitor Get-Item -ParameterFilter { $Path -like "Cert:*" } {
+            [PSCustomObject]@{ Subject = "CN=orbit.example"; NotAfter = [DateTime]::Now.AddDays(10) }
+        }
+        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings) -ErrorAction SilentlyContinue
+        $result.Error | Should -Match "^orbit\.example:443: CN=orbit.example expires"
+    }
+
     It "Fails when the bound certificate is missing from the store" {
         Mock -ModuleName SystemMonitor Get-Item -ParameterFilter { $Path -like "Cert:*" } {}
         $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings) -ErrorAction SilentlyContinue
@@ -267,9 +314,9 @@ Describe "Check 50_truncate_journeyhistory" {
     }
 
     It "Does nothing without the journeyHistory section, as in the example settings" {
-        $settings = Join-Path $TestDrive "example.yaml"
-        Copy-Item "$PSScriptRoot/../SystemMonitor/settings.example.yaml" $settings
+        $settings = New-ExampleSettings
         Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile $settings | Out-Null
+        Get-Content (Join-Path (Split-Path $settings) "monitor.log") -Raw | Should -Match "No journeyHistory section"
         Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 0
     }
 
@@ -292,9 +339,37 @@ Describe "Check 40_shorten_delivery_messages" {
     }
 
     It "Does nothing without the deliveryMessages section, as in the example settings" {
-        $settings = Join-Path $TestDrive "example_weekly.yaml"
-        Copy-Item "$PSScriptRoot/../SystemMonitor/settings.example.yaml" $settings
+        $settings = New-ExampleSettings
         Invoke-SystemMonitor -Schedule Weekly -ChecksPath $checksPath -SettingsFile $settings | Out-Null
+        Get-Content (Join-Path (Split-Path $settings) "monitor.log") -Raw | Should -Match "No deliveryMessages section"
+        Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 0
+    }
+
+}
+
+Describe "Check 45_delete_old_staging_deletions" {
+
+    BeforeAll {
+        $checksPath = New-ChecksPathWith -Schedule Weekly -Check "45_delete_old_staging_deletions.ps1"
+    }
+
+    BeforeEach {
+        Mock -ModuleName SystemMonitor Invoke-SqlQuery {}
+    }
+
+    It "Deletes in the configured database with keepMonths as parameter, default 6" {
+        $result = Invoke-SystemMonitor -Schedule Weekly -ChecksPath $checksPath -SettingsFile (New-TestSettings -Extra "stagingDeletions:`n  database: PS_STAGING")
+        $result.Success | Should -BeTrue
+        Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 1 -ParameterFilter { $Database -eq "PS_STAGING" -and $Parameters.keepMonths -eq 6 -and $Query -match "DELETE TOP \(50000\) FROM dbo.Deletions WHERE CheckPointId < @CutoffId" }
+
+        Invoke-SystemMonitor -Schedule Weekly -ChecksPath $checksPath -SettingsFile (New-TestSettings -Extra "stagingDeletions:`n  database: PS_STAGING`n  keepMonths: 3") | Out-Null
+        Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 1 -ParameterFilter { $Parameters.keepMonths -eq 3 }
+    }
+
+    It "Does nothing without the stagingDeletions section, as in the example settings" {
+        $settings = New-ExampleSettings
+        Invoke-SystemMonitor -Schedule Weekly -ChecksPath $checksPath -SettingsFile $settings | Out-Null
+        Get-Content (Join-Path (Split-Path $settings) "monitor.log") -Raw | Should -Match "No stagingDeletions section"
         Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 0
     }
 
@@ -520,30 +595,43 @@ faststatsBuilds:
     logFolder: $( $log02 )
     maxLoadAgeDays: 3
     retentionDays: 10
+    keepLastFiles: 1
 "@
         $today = [DateTime]::Today
         Mock -ModuleName SystemMonitor Send-GroupNotification {}
         Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "dbo.SystemInfo" } {
-            [PSCustomObject]@{ Name = "DB01"; LoadDate = [DateTime]::Today.ToString("ddMMyy") }
+            # Name char(8) and LoadDate char(10) as in FastStats, with trailing blanks
+            [PSCustomObject]@{ Name = "DB01    "; LoadDate = [DateTime]::Today.ToString("ddMMyy") + "    " }
             # numeric column: 5 days ago without its leading zero, if it has one
-            [PSCustomObject]@{ Name = "DB02"; LoadDate = [int][DateTime]::Today.AddDays(-5).ToString("ddMMyy") }
+            [PSCustomObject]@{ Name = "DB02    "; LoadDate = [int][DateTime]::Today.AddDays(-5).ToString("ddMMyy") }
         }
     }
 
     It "25_faststats_builds reports an old load date and new problem lines once, and writes the csv" {
-        Set-Content -Path (Join-Path $log01 "build_log.txt") -Value "Build started", "Error: table Customers could not be loaded", "0 rows"
-        Set-Content -Path (Join-Path $log01 "DataBuilderLog.txt") -Value "all fine"
+        # Lines as in a real build_log.txt: TIMESTAMP<TAB>SEVERITY (padded)<TAB><TAB>MESSAGE<TAB>memory<TAB>memory
+        Set-Content -Path (Join-Path $log01 "build_log.txt") -Value @(
+            "09.09.2026 10:04:43`tINFO   `t`tBuild process starting...`t1`t2"
+            "09.09.2026 10:04:44`tINFO   `t`tErrors will be treated as Error`t1`t2"
+            "09.09.2026 10:06:27`tWARNING`t`tError 'pe2RSMP5' unrecognised or illegal variable in expression`t1`t2"
+            "09.09.2026 10:06:27`tWARNING`t`tFailed to create virtual variable Dynamic Donation 1(pe4TATFF)`t1`t2"
+            "09.09.2026 10:07:00`tINFO   `t`tCleaning done, 0 errors`t1`t2"
+            "09.09.2026 10:07:01`tERROR  `t`tError: table Customers could not be loaded`t1`t2"
+            "09.09.2026 10:07:02`tINFO   `t`tBuild process failed.  No more actions to run.`t1`t2"
+        )
+        Set-Content -Path (Join-Path $log01 "DataBuilderLog.txt") -Value "20260909 10:05:26.376`tall fine`t0`t1`t2"
         $checksPath = New-ChecksPathWith -Schedule Daily -Check "25_faststats_builds.ps1"
 
         $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile $settings -ErrorAction SilentlyContinue
 
         $result.Error | Should -Match "DB02: last load $( $today.AddDays(-5).ToString("yyyy-MM-dd") ) is 5 days ago \(limit 3\)"
-        $result.Error | Should -Match "DB01 build_log.txt: Error: table Customers could not be loaded"
-        $result.Error | Should -Not -Match "DB01: last load|all fine|DataBuilderLog"
+        # The default problemPattern: ERROR column and failed builds, not WARNING lines or "Errors will be treated as Error"
+        $result.Error | Should -Match "DB01 build_log.txt: .*ERROR\s+Error: table Customers could not be loaded"
+        $result.Error | Should -Match "DB01 build_log.txt: .*Build process failed"
+        $result.Error | Should -Not -Match "DB01: last load|all fine|DataBuilderLog|treated as Error|pe2RSMP5|virtual variable|0 errors"
         Get-Content $monitorLog -Raw | Should -Match "DB01: last load $( $today.ToString("yyyy-MM-dd") ) \(0 day\(s\) ago\)"
         $csv = Import-Csv (Join-Path $root "faststats_builds_daily.csv") -Delimiter ";"
         $csv.System | Should -Be @( "DB01", "DB02" )
-        $csv[0].ProblemLines | Should -Be "1"
+        $csv[0].ProblemLines | Should -Be "2"
         $csv[1].LoadAgeDays | Should -Be "5"
 
         # Same build log again: only the old load date of DB02 is left
@@ -552,21 +640,90 @@ faststatsBuilds:
         $result.Error | Should -Match "DB02: last load"
     }
 
-    It "45_rotate_build_logs deletes only old files with a date in their name" {
-        $old = [DateTime]::Today.AddDays(-40)
-        "fs32svrMsg20261001-0000.log", "-20261001-034143.log", "DB01-20261001.xml", "designer.xml", "build_log.txt" | ForEach-Object {
-            Set-Content -Path (Join-Path $log01 $_) -Value "x"
-            ( Get-Item (Join-Path $log01 $_) ).LastWriteTime = $old
+    It "25_faststats_builds reads only the last build of a growing build_log.txt and the new part after that, and a rewritten DataBuilderLog.txt again" {
+        $buildLog = Join-Path $log01 "build_log.txt"
+        $dataLog = Join-Path $log01 "DataBuilderLog.txt"
+        [System.IO.File]::WriteAllText($buildLog, "01.01.2025 10:00:00`tINFO   `t`tBuild process starting...`r`n01.01.2025 10:00:01`tERROR  `t`told build broken`r`n02.01.2025 10:00:00`tINFO   `t`tBuild process starting...`r`n02.01.2025 10:00:01`tINFO   `t`tBuild success.`r`n")
+        [System.IO.File]::WriteAllText($dataLog, "20250102 10:00:00.000`tfirst data build`t0`t1`t2`r`n")
+        $checksPath = New-ChecksPathWith -Schedule Daily -Check "25_faststats_builds.ps1"
+        $run = { Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile $settings -ErrorAction SilentlyContinue }
+
+        ( & $run ).Error | Should -Not -Match "old build broken"
+
+        # Next build appended to build_log.txt, DataBuilderLog.txt rewritten with a longer file
+        [System.IO.File]::AppendAllText($buildLog, "03.01.2025 10:00:00`tINFO   `t`tBuild process starting...`r`n03.01.2025 10:00:01`tERROR  `t`tnew build broken`r`n")
+        [System.IO.File]::WriteAllText($dataLog, "20250103 10:00:00.000`tsecond data build`t0`t1`t2`r`n20250103 10:00:01.000`tException: disk full`t0`t1`t2`r`n")
+        $result = & $run
+        $result.Error | Should -Match "DB01 build_log.txt: .*new build broken"
+        $result.Error | Should -Match "DB01 DataBuilderLog.txt: .*Exception: disk full"
+        $result.Error | Should -Not -Match "old build broken"
+
+        ( & $run ).Error | Should -Not -Match "broken|disk full"
+    }
+
+    It "25_faststats_builds reads a build_log.txt bigger than its 4 MB read buffer in chunks" {
+        $buildLog = Join-Path $log01 "build_log.txt"
+        $sb = [System.Text.StringBuilder]::new()
+        # Old build of ~8 MB with errors, so lines cross the chunk borders
+        [void]$sb.Append("01.01.2025 10:00:00`tINFO   `t`tBuild process starting...`r`n")
+        for ( $i = 0; $i -lt 100000; $i++ ) {
+            If ( $i % 1000 -eq 0 ) { [void]$sb.Append("01.01.2025 10:00:01`tERROR  `t`told build broken $( $i )`r`n") }
+            [void]$sb.Append("01.01.2025 10:00:01`tINFO   `t`tfiller line $( $i ) of the old build, long enough`r`n")
         }
+        # One line longer than the buffer
+        [void]$sb.Append("01.01.2025 10:00:02`tINFO   `t`t").Append("x", 5MB).Append("`r`n")
+        # Last build with 15 errors among filler lines, and a line still being written
+        [void]$sb.Append("02.01.2025 10:00:00`tINFO   `t`tBuild process starting...`r`n")
+        for ( $i = 1; $i -le 15; $i++ ) {
+            [void]$sb.Append("02.01.2025 10:00:01`tERROR  `t`tnew build broken $( $i )`r`n02.01.2025 10:00:01`tINFO   `t`tfiller`r`n")
+        }
+        [void]$sb.Append("02.01.2025 10:00:02`tERROR  `t`thalf writ")
+        [System.IO.File]::WriteAllText($buildLog, $sb.ToString())
+        $checksPath = New-ChecksPathWith -Schedule Daily -Check "25_faststats_builds.ps1"
+        $run = { Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile $settings -ErrorAction SilentlyContinue }
+
+        $result = & $run
+        $result.Error | Should -Match "new build broken 1\b"
+        $result.Error | Should -Match "new build broken 10\b"
+        $result.Error | Should -Not -Match "new build broken 11|old build broken|half writ"
+        $result.Error | Should -Match "DB01 build_log.txt: \.\.\. and 5 more"
+        Get-Content $monitorLog -Raw | Should -Match "build_log.txt 31 new line\(s\), 15 matching the problem pattern"
+        ( Import-Csv (Join-Path $root "faststats_builds_daily.csv") -Delimiter ";" )[0].ProblemLines | Should -Be "15"
+
+        # The half written line is completed: only that one is new
+        [System.IO.File]::AppendAllText($buildLog, "ten`r`n")
+        $result = & $run
+        $result.Error | Should -Match "DB01 build_log.txt: .*half written"
+        $result.Error | Should -Not -Match "build broken"
+    }
+
+    It "45_rotate_build_logs deletes only old files with a date in their name and keeps the newest keepLastFiles of each kind" {
+        function New-OldFile([String]$Folder, [String]$Name, [int]$DaysAgo) {
+            Set-Content -Path (Join-Path $Folder $Name) -Value "x"
+            ( Get-Item (Join-Path $Folder $Name) ).LastWriteTime = [DateTime]::Today.AddDays(-$DaysAgo)
+        }
+        # DB01: retention 30 days, default keepLastFiles 3; builds stopped 40 days ago
+        40..44 | ForEach-Object { New-OldFile $log01 "fs32svrMsg$( [DateTime]::Today.AddDays(-$_).ToString("yyyyMMdd") )-0000.log" $_ }
+        40..43 | ForEach-Object { New-OldFile $log01 "DB01-$( [DateTime]::Today.AddDays(-$_).ToString("yyyyMMdd") ).xml" $_ }
+        New-OldFile $log01 "-20261001-034143.log" 40
+        New-OldFile $log01 "designer.xml" 400
+        New-OldFile $log01 "build_log.txt" 400
         Set-Content -Path (Join-Path $log01 "fs32svrErr20261210-0000.log") -Value "recent"
-        Set-Content -Path (Join-Path $log02 "DB02-20261125.log") -Value "x"
-        ( Get-Item (Join-Path $log02 "DB02-20261125.log") ).LastWriteTime = [DateTime]::Today.AddDays(-15)   # older than the 10 days of DB02
+        # DB02: retention 10 days, keepLastFiles 1
+        New-OldFile $log02 "DB02-20261125.log" 15
+        New-OldFile $log02 "DB02-20261124.log" 16
 
         $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath (New-ChecksPathWith -Schedule Daily -Check "45_rotate_build_logs.ps1") -SettingsFile $settings
 
         $result.Success | Should -BeTrue
-        @( Get-ChildItem $log01 ).Name | Sort-Object | Should -Be @( "build_log.txt", "designer.xml", "fs32svrErr20261210-0000.log" )
-        @( Get-ChildItem $log02 ).Count | Should -Be 0
+        $kept = @( Get-ChildItem $log01 ).Name
+        $kept.Count | Should -Be 10   # 3 fs32svrMsg, 3 DB01-*.xml, the only -*-*.log, designer.xml, build_log.txt, the recent fs32svrErr
+        $kept | Should -Not -Contain "fs32svrMsg$( [DateTime]::Today.AddDays(-44).ToString("yyyyMMdd") )-0000.log"
+        $kept | Should -Not -Contain "fs32svrMsg$( [DateTime]::Today.AddDays(-43).ToString("yyyyMMdd") )-0000.log"
+        $kept | Should -Contain "fs32svrMsg$( [DateTime]::Today.AddDays(-40).ToString("yyyyMMdd") )-0000.log"
+        $kept | Should -Not -Contain "DB01-$( [DateTime]::Today.AddDays(-43).ToString("yyyyMMdd") ).xml"
+        $kept | Should -Contain "-20261001-034143.log"
+        @( Get-ChildItem $log02 ).Name | Should -Be @( "DB02-20261125.log" )
     }
 
 }
@@ -604,6 +761,30 @@ Describe "Check 10_watch_logs" {
         # Rotated: the new, smaller file is read from the start
         [System.IO.File]::WriteAllText($log, "20261211100000`t1`tWARNING`tafter rotation`r`n")
         ( & $run ).Error | Should -Match "after rotation"
+    }
+
+    It "Reads a logfile created after the last run from its start, like the log of a new day" {
+        Mock -ModuleName SystemMonitor Send-GroupNotification {}
+        $watch = Join-Path $TestDrive "watch_dated"
+        New-Item -Path $watch -ItemType Directory -Force | Out-Null
+        $settings = Join-Path $TestDrive "watch_dated_settings.yaml"
+        Set-Content -Path $settings -Encoding UTF8 -Value "notificationGroup: Ops`nlogfile: $( Join-Path $TestDrive "watch_dated_monitor.log" )`nlogWatch:`n  files:`n    - $( $watch )\plugin_*.log"
+        $checksPath = New-ChecksPathWith -Schedule Frequent -Check "10_watch_logs.ps1"
+        $run = { Invoke-SystemMonitor -Schedule Frequent -ChecksPath $checksPath -SettingsFile $settings -ErrorAction SilentlyContinue }
+
+        [System.IO.File]::WriteAllText((Join-Path $watch "plugin_20261210.log"), "20261210080000`t1`tERROR`tyesterday, before watching`r`n")
+        ( & $run ).Success | Should -BeTrue
+
+        Start-Sleep -Milliseconds 50
+        [System.IO.File]::WriteAllText((Join-Path $watch "plugin_20261211.log"), "20261211000100`t1`tERROR`tfirst minute of the new day`r`n")
+        $result = & $run
+        $result.Error | Should -Match "plugin_20261211.log: .*first minute of the new day"
+        $result.Error | Should -Not -Match "yesterday"
+
+        # The log of the day before is deleted: it drops out of the state
+        Remove-Item (Join-Path $watch "plugin_20261210.log")
+        ( & $run ).Success | Should -BeTrue
+        ( Get-Content (Join-Path $TestDrive "logwatch_state.json") -Raw ) | Should -Not -Match "plugin_20261210"
     }
 
 }

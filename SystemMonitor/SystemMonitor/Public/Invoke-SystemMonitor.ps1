@@ -49,10 +49,26 @@ function Invoke-SystemMonitor {
         ,[Parameter(Mandatory=$false)][String]$ChecksPath = "$( $Script:moduleRoot )/Checks"
     )
 
+    # ThrowTerminatingError instead of throw: a plain throw is skipped when the caller passes -ErrorAction SilentlyContinue,
+    # then the run would go on without settings or end as "0 ok, 0 failed" without any check
     If ( (Test-Path -Path $SettingsFile) -eq $false ) {
-        throw "Settings file '$( $SettingsFile )' not found. Copy '$( $Script:moduleRoot )/settings.example.yaml' there and adjust it."
+        $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
+            [System.IO.FileNotFoundException]::new("Settings file '$( $SettingsFile )' not found. Copy '$( $Script:moduleRoot )/settings.example.yaml' there and adjust it."),
+            "SettingsFileNotFound", [System.Management.Automation.ErrorCategory]::ObjectNotFound, $SettingsFile))
     }
-    $Settings = Get-Content -Path $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Yaml
+    try {
+        $Settings = Get-Content -Path $SettingsFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Yaml -ErrorAction Stop
+    } catch {
+        # Without this, -ErrorAction SilentlyContinue would let the run go on with empty settings and the default logfile
+        $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
+            [System.IO.InvalidDataException]::new("Settings file '$( $SettingsFile )' cannot be read: $( $_.Exception.Message )", $_.Exception),
+            "SettingsFileInvalid", [System.Management.Automation.ErrorCategory]::InvalidData, $SettingsFile))
+    }
+    If ( $Settings -isnot [System.Collections.IDictionary] ) {
+        $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
+            [System.IO.InvalidDataException]::new("Settings file '$( $SettingsFile )' contains no settings"),
+            "SettingsFileInvalid", [System.Management.Automation.ErrorCategory]::InvalidData, $SettingsFile))
+    }
 
     $logfile = $Settings.logfile
     If ( [String]::IsNullOrEmpty($logfile) ) {
@@ -82,7 +98,9 @@ function Invoke-SystemMonitor {
         Where-Object { $file = $_; $null -eq $Check -or @( $Check | Where-Object { $file.BaseName -like $_ -or $file.Name -like $_ } ).Count -gt 0 } |
         Sort-Object -Property Name )
     If ( $checks.Count -eq 0 -and $null -ne $Check ) {
-        throw "No check matches '$( $Check -join "', '" )' in '$( $ChecksPath )'"
+        $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
+            [System.ArgumentException]::new("No check matches '$( $Check -join "', '" )' in '$( $ChecksPath )'"),
+            "CheckNotFound", [System.Management.Automation.ErrorCategory]::ObjectNotFound, $Check))
     }
 
     foreach ( $checkFile in $checks ) {
