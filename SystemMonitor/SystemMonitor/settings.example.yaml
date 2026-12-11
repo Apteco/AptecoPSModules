@@ -13,12 +13,12 @@ csvFolder: C:\ProgramData\AptecoPSModules\SystemMonitor   # all csv files of the
 
 # Daily: appends the number of archived records per day (ArchiveLog.DeletedOn) to archivelog_daily.csv
 archiveLog:
-  database: ar_handel
+  database: AR_DB01
 
 # Daily, per FastStats system: logs the last LoadDate of dbo.SystemInfo (in database) and fails when it is older than
 # maxLoadAgeDays; fails with new problem lines in build_log.txt/DataBuilderLog.txt; writes faststats_builds_daily.csv;
 # deletes files with a date in their name older than retentionDays in logFolder, but keeps the newest keepLastFiles (3) of
-# each kind (fs32svrMsg..., Charity-....log, ...). Let the Daily task start after the build.
+# each kind (fs32svrMsg..., DB01-....xml, ...). Let the Daily task start after the build.
 # Optional per system: loadDateFormat (ddMMyy), problemFiles, keepLastFiles, problemPattern (default
 # '(?i)\t(error|fatal)\s*\t|\bbuild (process )?(failed|cancelled)\b|\bexception\b': the ERROR/FATAL column of build_log.txt,
 # failed/cancelled builds and exceptions, not WARNING lines; write it in single quotes, in double quotes YAML turns \b into a backspace)
@@ -69,7 +69,7 @@ orbitLogs:
 #    - RS_DB01
 #    - OB_DB01
 #    - fs_config
-#    - ar_handel
+#    - AR_DB01
 #    - PS_DB01
 
 # Weekly: reports non-clustered indexes of at least minSizeMB that were not read for unusedDays or never

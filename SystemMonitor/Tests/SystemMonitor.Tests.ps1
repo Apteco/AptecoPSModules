@@ -612,8 +612,8 @@ faststatsBuilds:
         Set-Content -Path (Join-Path $log01 "build_log.txt") -Value @(
             "09.09.2026 10:04:43`tINFO   `t`tBuild process starting...`t1`t2"
             "09.09.2026 10:04:44`tINFO   `t`tErrors will be treated as Error`t1`t2"
-            "09.09.2026 10:06:27`tWARNING`t`tError 'pe2RSMP5' unrecognised or illegal variable in expression`t1`t2"
-            "09.09.2026 10:06:27`tWARNING`t`tFailed to create virtual variable Dynamic Donation 1(pe4TATFF)`t1`t2"
+            "09.09.2026 10:06:27`tWARNING`t`tError 'pe1ABCDE' unrecognised or illegal variable in expression`t1`t2"
+            "09.09.2026 10:06:27`tWARNING`t`tFailed to create virtual variable Dynamic Sales 1(pe1VWXYZ)`t1`t2"
             "09.09.2026 10:07:00`tINFO   `t`tCleaning done, 0 errors`t1`t2"
             "09.09.2026 10:07:01`tERROR  `t`tError: table Customers could not be loaded`t1`t2"
             "09.09.2026 10:07:02`tINFO   `t`tBuild process failed.  No more actions to run.`t1`t2"
@@ -627,7 +627,7 @@ faststatsBuilds:
         # The default problemPattern: ERROR column and failed builds, not WARNING lines or "Errors will be treated as Error"
         $result.Error | Should -Match "DB01 build_log.txt: .*ERROR\s+Error: table Customers could not be loaded"
         $result.Error | Should -Match "DB01 build_log.txt: .*Build process failed"
-        $result.Error | Should -Not -Match "DB01: last load|all fine|DataBuilderLog|treated as Error|pe2RSMP5|virtual variable|0 errors"
+        $result.Error | Should -Not -Match "DB01: last load|all fine|DataBuilderLog|treated as Error|pe1ABCDE|virtual variable|0 errors"
         Get-Content $monitorLog -Raw | Should -Match "DB01: last load $( $today.ToString("yyyy-MM-dd") ) \(0 day\(s\) ago\)"
         $csv = Import-Csv (Join-Path $root "faststats_builds_daily.csv") -Delimiter ";"
         $csv.System | Should -Be @( "DB01", "DB02" )

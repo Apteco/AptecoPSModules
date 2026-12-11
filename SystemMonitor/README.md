@@ -58,7 +58,7 @@ logfile: C:\ProgramData\AptecoPSModules\SystemMonitor\systemmonitor.log
 csvFolder: C:\ProgramData\AptecoPSModules\SystemMonitor   # all csv files, empty = folder of the logfile
 
 archiveLog:
-  database: ar_handel
+  database: AR_DB01
 
 faststatsBuilds:                      # one entry per FastStats system
   - system: DB01                      # Name in dbo.SystemInfo
@@ -93,7 +93,7 @@ stagingDeletions:                     # opt-in, commented out in the example
 indexMaintenance:                     # opt-in, commented out in the example
   minFragmentation: 5
   maxMinutes: 120
-  databases: [ WS_DB01, RS_DB01, OB_DB01, fs_config, ar_handel, PS_DB01 ]
+  databases: [ WS_DB01, RS_DB01, OB_DB01, fs_config, AR_DB01, PS_DB01 ]
 
 unusedIndexes:                        # opt-in, commented out in the example
   minSizeMB: 100
