@@ -325,3 +325,20 @@ Resize-Logfile -RowsToKeep 200000 -All
 ```
 
 Resizes the main log file and all additional textfile log files registered via `Add-AdditionalLogfile` in one call.
+
+# Rotating log files
+
+Use `Invoke-LogfileRotation` to start a fresh log file and keep a number of older copies: `myapp.log` becomes `myapp.1.log`, an existing `myapp.1.log` becomes `myapp.2.log` and so on, `myapp.<Keep>.log` is deleted. The next `Write-Log` creates a new `myapp.log`. Empty or missing files are skipped, other files in the folder are never touched.
+
+```PowerShell
+# Main log file, keep 7 copies (default)
+Invoke-LogfileRotation
+
+# Any number of log files, also via pipeline
+"C:\Logs\a.log", "C:\Logs\b.log" | Invoke-LogfileRotation -Keep 10
+
+# Main log file and all additional textfile log files
+Invoke-LogfileRotation -All -Keep 4
+```
+
+Run it on a schedule (e.g. weekly) for logs that are written continuously; use `Resize-Logfile` when you want a single file that never grows past n lines.

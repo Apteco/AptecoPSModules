@@ -502,3 +502,70 @@ Describe "Resize-Logfile" {
     }
 
 }
+
+Describe "Invoke-LogfileRotation" {
+
+    BeforeEach {
+        Import-Module "$PSScriptRoot/../WriteLog" -Force
+        $script:folder = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ([guid]::NewGuid().ToString())
+        New-Item -Path $script:folder -ItemType Directory | Out-Null
+        $script:testLogfile = Join-Path $script:folder "app.log"
+        Set-Logfile -Path $script:testLogfile
+    }
+
+    AfterEach {
+        Remove-Item -Path $script:folder -Recurse -Force
+    }
+
+    It "Shifts the copies, drops the oldest and leaves other files alone" {
+        Set-Content -Path (Join-Path $script:folder "app.1.log") -Value "previous"
+        Set-Content -Path (Join-Path $script:folder "app.2.log") -Value "oldest"
+        Set-Content -Path (Join-Path $script:folder "app.2026.log") -Value "not a rotated copy"
+        Write-Log -Message "current" -WriteToHostToo $false
+
+        Invoke-LogfileRotation -Keep 2
+
+        Test-Path $script:testLogfile | Should -BeFalse
+        Get-Content (Join-Path $script:folder "app.1.log") -Raw | Should -Match "current"
+        Get-Content (Join-Path $script:folder "app.2.log") -Raw | Should -Match "previous"
+        Test-Path (Join-Path $script:folder "app.3.log") | Should -BeFalse
+        Test-Path (Join-Path $script:folder "app.2026.log") | Should -BeTrue
+    }
+
+    It "Starts a new file with the next Write-Log" {
+        Write-Log -Message "before" -WriteToHostToo $false
+        Invoke-LogfileRotation
+        Write-Log -Message "after" -WriteToHostToo $false
+        Get-Content $script:testLogfile -Raw | Should -Not -Match "before"
+    }
+
+    It "Rotates several paths from the pipeline and skips missing or empty files" {
+        $other = Join-Path $script:folder "other.txt"
+        $empty = Join-Path $script:folder "empty.log"
+        Set-Content -Path $other -Value "x"
+        New-Item -Path $empty -ItemType File | Out-Null
+
+        { $other, $empty, (Join-Path $script:folder "missing.log") | Invoke-LogfileRotation -ErrorAction Stop } | Should -Not -Throw
+
+        Test-Path (Join-Path $script:folder "other.1.txt") | Should -BeTrue
+        Test-Path (Join-Path $script:folder "empty.1.log") | Should -BeFalse
+    }
+
+    It "Reports no errors to -ErrorVariable for a normal rotation" {
+        Write-Log -Message "first" -WriteToHostToo $false
+        Invoke-LogfileRotation -ErrorVariable rotationErrors
+        $rotationErrors.Count | Should -Be 0
+    }
+
+    It "-All rotates the main and additional textfile logs" {
+        $additional = Join-Path $script:folder "extra.log"
+        Add-AdditionalLogfile -Path $additional
+        Write-Log -Message "both" -WriteToHostToo $false
+
+        Invoke-LogfileRotation -All
+
+        Test-Path (Join-Path $script:folder "app.1.log") | Should -BeTrue
+        Test-Path (Join-Path $script:folder "extra.1.log") | Should -BeTrue
+    }
+
+}
