@@ -30,15 +30,11 @@ $( $Extra )
         $path
     }
 
-    # Copies the shipped settings.example.yaml with logfile and csvFolder in the TestDrive, so tests never write
-    # to the real %ProgramData%\AptecoPSModules\SystemMonitor, and returns its path
+    # Copies the shipped settings.example.yaml into its own TestDrive folder and returns its path; without
+    # logfile/csvFolder in the example, log and csv files land next to it
     function New-ExampleSettings {
-        $folder = Join-Path $TestDrive "example_$( [guid]::NewGuid() )"
-        New-Item -Path $folder -ItemType Directory -Force | Out-Null
-        $path = Join-Path $folder "settings.yaml"
-        ( Get-Content -Path "$PSScriptRoot/../SystemMonitor/settings.example.yaml" -Encoding UTF8 ) `
-            -replace '^logfile:.*', "logfile: $( Join-Path $folder "monitor.log" )" `
-            -replace '^csvFolder:.*', "csvFolder: $( $folder )" | Set-Content -Path $path -Encoding UTF8
+        $path = Join-Path $TestDrive "example_$( [guid]::NewGuid() )/settings.yaml"
+        New-SystemMonitorSettings -Path $path | Out-Null
         $path
     }
 
@@ -142,6 +138,12 @@ Describe "Invoke-SystemMonitor" {
         Set-Content -Path $empty -Encoding UTF8 -Value "# only a comment"
         { Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile $empty -ErrorAction SilentlyContinue } | Should -Throw "*contains no settings*" -ErrorId "SettingsFileInvalid,Invoke-SystemMonitor"
         Test-Path (Join-Path $TestDrive "broken.log") | Should -BeFalse
+    }
+
+    It "Writes log and csv files next to the settings file when logfile and csvFolder are not set" {
+        $settings = New-ExampleSettings
+        Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile $settings | Out-Null
+        Get-Content (Join-Path (Split-Path $settings -Parent) "systemmonitor.log") -Raw | Should -Match "\[10_ok\] ok check ran against WS_DB01"
     }
 
 }
@@ -330,7 +332,7 @@ Describe "Check 50_truncate_journeyhistory" {
     It "Does nothing without the journeyHistory section, as in the example settings" {
         $settings = New-ExampleSettings
         Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile $settings | Out-Null
-        Get-Content (Join-Path (Split-Path $settings) "monitor.log") -Raw | Should -Match "No journeyHistory section"
+        Get-Content (Join-Path (Split-Path $settings) "systemmonitor.log") -Raw | Should -Match "No journeyHistory section"
         Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 0
     }
 
@@ -355,7 +357,7 @@ Describe "Check 40_shorten_delivery_messages" {
     It "Does nothing without the deliveryMessages section, as in the example settings" {
         $settings = New-ExampleSettings
         Invoke-SystemMonitor -Schedule Weekly -ChecksPath $checksPath -SettingsFile $settings | Out-Null
-        Get-Content (Join-Path (Split-Path $settings) "monitor.log") -Raw | Should -Match "No deliveryMessages section"
+        Get-Content (Join-Path (Split-Path $settings) "systemmonitor.log") -Raw | Should -Match "No deliveryMessages section"
         Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 0
     }
 
@@ -383,7 +385,7 @@ Describe "Check 45_delete_old_staging_deletions" {
     It "Does nothing without the stagingDeletions section, as in the example settings" {
         $settings = New-ExampleSettings
         Invoke-SystemMonitor -Schedule Weekly -ChecksPath $checksPath -SettingsFile $settings | Out-Null
-        Get-Content (Join-Path (Split-Path $settings) "monitor.log") -Raw | Should -Match "No stagingDeletions section"
+        Get-Content (Join-Path (Split-Path $settings) "systemmonitor.log") -Raw | Should -Match "No stagingDeletions section"
         Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 0
     }
 
@@ -799,6 +801,21 @@ Describe "Check 10_watch_logs" {
         Remove-Item (Join-Path $watch "plugin_20261210.log")
         ( & $run ).Success | Should -BeTrue
         ( Get-Content (Join-Path $TestDrive "logwatch_state.json") -Raw ) | Should -Not -Match "plugin_20261210"
+    }
+
+}
+
+Describe "New-SystemMonitorSettings" {
+
+    It "Creates settings.yaml in the current folder and never overwrites it" {
+        Push-Location $TestDrive
+        try {
+            ( New-SystemMonitorSettings ).FullName | Should -Be (Join-Path $TestDrive "settings.yaml")
+            Get-Content "settings.yaml" -Raw | Should -Match "database: WS_DB01"
+            { New-SystemMonitorSettings -ErrorAction SilentlyContinue } | Should -Throw "*already exists*"
+        } finally {
+            Pop-Location
+        }
     }
 
 }
