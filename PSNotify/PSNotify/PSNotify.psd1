@@ -5,7 +5,7 @@
 RootModule = 'PSNotify.psm1'
 
 # Die Versionsnummer dieses Moduls
-ModuleVersion = '0.2.2'
+ModuleVersion = '0.3.0'
 
 # Unterstützte PSEditions
 # CompatiblePSEditions = @()
@@ -184,6 +184,11 @@ PrivateData = @{
 
         # 'ReleaseNotes' des Moduls
         ReleaseNotes = '
+0.3.0 Fix: Send-GroupNotification failed for every email target since 0.2.0 (wrong function name)
+      Send-GroupNotification -Attachment sends files to the email targets of a group
+      Send-GroupNotification informs all targets, even when one of them fails, and throws the failures at the end
+      Teams: works with webhooks of the Workflows app (Adaptive Cards, 202 Accepted), as Microsoft
+      retired the Office 365 connectors in May 2026. Needs a new webhook url, see the README
 0.2.2 Fixing Add-EmailChannel to suppress some warnings
 0.2.1 Added $env:PSNOTIFY_HOME to override where the store and lib folder are kept,
       e.g. for tests or isolated instances. Falls back to the previous

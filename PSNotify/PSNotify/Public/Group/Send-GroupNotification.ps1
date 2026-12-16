@@ -12,6 +12,9 @@
         ,[Parameter(Mandatory = $false)]
          [String]$Subject    # Used for teams and email
 
+        ,[Parameter(Mandatory = $false)]
+         [String[]]$Attachment = @()    # Files to attach, only sent by channels that support it (email, mock)
+
     )
 
     process {
@@ -31,32 +34,53 @@
         # Every channel type is expected to expose a "Send-<Type>Notification" function.
         # Which of the candidate arguments below actually get passed is derived from that
         # function's own parameter list, so new channel types plug in here automatically.
+        # A target that fails does not keep the others from being informed, all failures are thrown at the end.
+        $failed = [System.Collections.Generic.List[String]]::new()
         foreach ( $target in $targets ) {
 
-            $commandName = "Send-$( $target.type )Notification"
-            $command = Get-Command -Name $commandName -CommandType Function -ErrorAction SilentlyContinue
+            try {
 
-            If ( $null -eq $command ) {
-                throw "No notification function found for channel type '$( $target.type )' (expected '$( $commandName )')"
-            }
+                # The function for email is the only one not named after its channel type
+                $commandName = If ( "$( $target.type )" -eq "Email" ) { "Send-MailNotification" } else { "Send-$( $target.type )Notification" }
+                $command = Get-Command -Name $commandName -CommandType Function -ErrorAction SilentlyContinue
 
-            $candidateArgs = [Ordered]@{
-                "Name" = $target.Name
-                "Target" = $target.targetname
-                "Text" = $Message
-                "Subject" = $Subject
-                "Title" = $Subject
-            }
-
-            $callArgs = @{}
-            foreach ( $key in $candidateArgs.Keys ) {
-                If ( $command.Parameters.ContainsKey($key) -and [String]::IsNullOrEmpty($candidateArgs[$key]) -eq $false ) {
-                    $callArgs[$key] = $candidateArgs[$key]
+                If ( $null -eq $command ) {
+                    throw "No notification function found for channel type '$( $target.type )' (expected '$( $commandName )')"
                 }
+
+                $candidateArgs = [Ordered]@{
+                    "Name" = $target.Name
+                    "Target" = $target.targetname
+                    "Text" = $Message
+                    "Subject" = $Subject
+                    "Title" = $Subject
+                }
+
+                $callArgs = @{}
+                foreach ( $key in $candidateArgs.Keys ) {
+                    If ( $command.Parameters.ContainsKey($key) -and [String]::IsNullOrEmpty($candidateArgs[$key]) -eq $false ) {
+                        $callArgs[$key] = $candidateArgs[$key]
+                    }
+                }
+
+                If ( $Attachment.Count -gt 0 ) {
+                    If ( $command.Parameters.ContainsKey("Attachment") ) {
+                        $callArgs["Attachment"] = $Attachment
+                    } else {
+                        Write-Verbose "Channel '$( $target.Name )' ($( $target.type )) cannot send attachments, sending the message without them"
+                    }
+                }
+
+                & $commandName @callArgs
+
+            } catch {
+                $failed.Add("$( $target.Name ) ($( $target.type )): $( $_.Exception.Message )")
             }
 
-            & $commandName @callArgs
+        }
 
+        If ( $failed.Count -gt 0 ) {
+            throw "$( $failed.Count ) of $( @( $targets ).Count ) target(s) of group '$( $Name )' failed: $( $failed -join '; ' )"
         }
 
     }

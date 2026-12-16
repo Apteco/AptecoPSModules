@@ -27,23 +27,31 @@ function Send-TeamsNotification {
         #$Script:debug = $target
         #Write-Verbose -Message ( ConvertTo-Json -Depth 99 -InputObject $target -compress) -Verbose
 
+        # Teams refuses messages over 28 KB, so leave room for umlauts and escaped characters
+        $maxLength = 10000
+        If ( $Text.Length -gt $maxLength ) {
+            $Text = "$( $Text.Substring(0, $maxLength) )`n... (shortened)"
+        }
+
+        # Adaptive Card, as the webhooks of the Teams Workflows app expect it
         $body = [PSCustomObject]@{
-            "title" = $Title
-            "text" = $Text
-            #"themeColor" = "0076D7"
-            # "sections" = [Array]@(
-            #     [PSCustomObject]@{
-            #         "activityTitle" = "This is a test from powershell3"
-            #         "activitySubtitle" = "This is a test from powershell4"
-            #         "activityImage" = "https://www.apteco.com/wp-content/uploads/2019/10/apteco-logo.png"
-            #         "facts" = @(
-            #             [PSCustomObject]@{
-            #                 "name" = "This is a test from powershell5"
-            #                 "value" = "This is a test from powershell6"
-            #             }
-            #         )
-            #     }
-            # )
+            "type" = "message"
+            "attachments" = [Array]@(
+                [PSCustomObject]@{
+                    "contentType" = "application/vnd.microsoft.card.adaptive"
+                    "content" = [PSCustomObject]@{
+                        '$schema' = "http://adaptivecards.io/schemas/adaptive-card.json"
+                        "type" = "AdaptiveCard"
+                        "version" = "1.4"
+                        "msteams" = [PSCustomObject]@{ "width" = "Full" }
+                        "body" = [Array]@(
+                            [PSCustomObject]@{ "type" = "TextBlock"; "text" = $Title; "weight" = "Bolder"; "size" = "Medium"; "wrap" = $true }
+                            # Teams only shows a line break for an empty line
+                            [PSCustomObject]@{ "type" = "TextBlock"; "text" = ( $Text -replace "(\r?\n)+", "`n`n" ); "wrap" = $true }
+                        )
+                    }
+                }
+            )
         }
 
         Invoke-Teams -Name $Name -Method "POST" -Body $body

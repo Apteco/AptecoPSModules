@@ -90,4 +90,68 @@ Describe 'Group notification dispatch' {
 
     }
 
+    It 'Informs the other targets when one fails, sends attachments by email and throws the failure at the end' {
+
+        InModuleScope PSNotify {
+            Add-Channel -Type "Email" -Name "PesterMail" -Definition ([PSCustomObject]@{ "host" = "localhost" })
+            Add-Channel -Type "Mock" -Name "PesterBroken" -Definition ([PSCustomObject]@{ "folder" = "does/not/exist" })
+            Add-Target -Name "PesterBroken" -TargetName "PesterBroken" -Definition ([PSCustomObject]@{})
+        }
+        Add-EmailTarget -Name "PesterMail" -TargetName "PesterMail" -Receivers "user@example.com"
+        Add-NotificationGroup -Name "PesterMixed"
+        # Broken first, so the order would stop the email
+        Add-NotificationGroupTarget -Group "PesterMixed" -Channel "PesterBroken" -Target "PesterBroken"
+        Add-NotificationGroupTarget -Group "PesterMixed" -Channel "PesterMail" -Target "PesterMail"
+        Mock -ModuleName PSNotify Send-MockNotification { throw "folder is gone" }
+        Mock -ModuleName PSNotify Send-MailNotification {}
+
+        { Send-GroupNotification -Name "PesterMixed" -Subject "Pester" -Message "Hello" -Attachment "C:\temp\run.log" } |
+            Should -Throw "1 of 2 target(s)*PesterBroken (Mock): folder is gone*"
+
+        Should -Invoke -ModuleName PSNotify Send-MailNotification -Times 1 -Exactly -ParameterFilter {
+            $Name -eq "PesterMail" -and $Target -eq "PesterMail" -and $Subject -eq "Pester" -and $Text -eq "Hello" -and $Attachment -eq "C:\temp\run.log"
+        }
+
+    }
+
+}
+
+Describe 'Teams channel' {
+
+    It 'Posts an Adaptive Card and accepts the 202 of the Workflows app' {
+
+        # A local server instead of a mock, so the real request and its encoding are tested
+        $port = Get-Random -Minimum 20000 -Maximum 40000
+        $listener = [System.Net.HttpListener]::new()
+        $listener.Prefixes.Add("http://localhost:$( $port )/")
+        $listener.Start()
+        try {
+            $server = [PowerShell]::Create().AddScript({
+                param($listener)
+                $context = $listener.GetContext()
+                [System.IO.StreamReader]::new($context.Request.InputStream, [System.Text.Encoding]::UTF8).ReadToEnd()
+                $context.Response.StatusCode = 202
+                $context.Response.Close()
+            }).AddArgument($listener)
+            $request = $server.BeginInvoke()
+
+            Add-TeamsChannel -Name "PesterTeams" -Webhook "http://localhost:$( $port )/workflow?sig=abc"
+            $umlaut = [char]0xFC
+            { Send-TeamsNotification -Name "PesterTeams" -Title "Title" -Text "f$( $umlaut )r`r`nline 2 $( "x" * 20000 )" } | Should -Not -Throw
+
+            $raw = "$( $server.EndInvoke($request) )"
+        } finally {
+            $listener.Close()
+        }
+
+        $raw.Length | Should -BeLessThan 28KB
+        $card = $raw | ConvertFrom-Json
+        $card.type | Should -Be "message"
+        $card.attachments[0].contentType | Should -Be "application/vnd.microsoft.card.adaptive"
+        $card.attachments[0].content.'$schema' | Should -Be "http://adaptivecards.io/schemas/adaptive-card.json"
+        $card.attachments[0].content.body[0].text | Should -Be "Title"
+        $card.attachments[0].content.body[1].text | Should -BeLike "f$( $umlaut )r`n`nline 2 xxx*(shortened)"
+
+    }
+
 }

@@ -116,7 +116,8 @@ function Invoke-Teams {
             # }
             $wr = Invoke-WebRequest @updatedParameters -UseBasicParsing
 
-            If ( $wr.StatusDescription -eq "OK" ) {
+            # Workflows answers with 202 Accepted: the message is queued, the run history of the workflow shows the rest
+            If ( $wr.StatusCode -ge 200 -and $wr.StatusCode -lt 300 ) {
                 $return = $wr.Content
             } else {
                 throw "Error at teams request"
