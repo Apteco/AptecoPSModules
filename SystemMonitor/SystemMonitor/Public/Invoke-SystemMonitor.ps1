@@ -6,8 +6,9 @@ function Invoke-SystemMonitor {
 
 .DESCRIPTION
     Executes every *.sql and *.ps1 file in <ChecksPath>/<Schedule> in name order.
-    With -Check only the named checks run; without -Schedule they are looked up in
-    the Daily, Weekly and Frequent folder.
+    includeChecks and excludeChecks in the settings file limit them to some of the checks.
+    With -Check only the named checks run, whatever these lists say; without -Schedule they
+    are looked up in the Daily, Weekly and Frequent folder.
     SQL files run against sqlServer/database from the settings file with Windows authentication,
     or with the SQL Server login sqlUser and its EncryptCredential-encrypted sqlPassword when set,
     PRINT/RAISERROR messages are written to the log. PowerShell files are executed and
@@ -15,7 +16,9 @@ function Invoke-SystemMonitor {
     $csvFolder (csvFolder from the settings, default the folder of the logfile),
     $Schedule (empty for -Check without -Schedule) and the module's Invoke-SqlQuery.
     A check fails when it throws. Failed checks are sent as one message to the PSNotify
-    group notificationGroup from the settings and the function ends with a non-terminating
+    group notificationGroup from the settings, Daily and Weekly with the log of the run attached
+    (email only). With notifySuccess they also send a message when all checks are ok.
+    When a check failed, the function ends with a non-terminating
     error, so a scheduled task shows a failed last run result.
 
 .PARAMETER Schedule
@@ -105,6 +108,20 @@ function Invoke-SystemMonitor {
     If ( $PSCmdlet.ParameterSetName -eq "Check" ) {
         $runName = "manual run ($( $Check -join ', ' ))"
     }
+
+    # Daily and Weekly also write a log of only this run, to attach it to the notification
+    $runLog = $null
+    $hasGroup = [String]::IsNullOrEmpty($Settings.notificationGroup) -eq $false
+    If ( (Get-AdditionalLog).Name -contains "SystemMonitorRun" ) {
+        Remove-AdditionalLogfile -Name "SystemMonitorRun"   # left over from a cancelled run in this session
+    }
+    If ( $hasGroup -and $null -eq $Check -and $Schedule -ne "Frequent" ) {
+        # Own folder, so a logWatch pattern for the folder of the log does not report the same errors again
+        $runLogFolder = Join-Path -Path (Split-Path -Path (Get-Logfile) -Parent) -ChildPath "runlogs"
+        [void](New-Item -Path $runLogFolder -ItemType Directory -Force)
+        $runLog = Join-Path -Path $runLogFolder -ChildPath "$( $Schedule )_$( [DateTime]::Now.ToString("yyyyMMddHHmmss") ).log"
+        Add-AdditionalLogfile -Path $runLog -Name "SystemMonitorRun"
+    }
     Write-Log -Message "SystemMonitor $( $runName ) started on $( $env:COMPUTERNAME ) with '$( $SettingsFile )'" -Severity INFO
 
     $results = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -113,12 +130,34 @@ function Invoke-SystemMonitor {
         $folders = @( "Daily", "Weekly", "Frequent" | Where-Object { Test-Path -Path (Join-Path -Path $ChecksPath -ChildPath $_) } )
     }
     $checks = @( $folders | ForEach-Object { Get-ChildItem -Path (Join-Path -Path $ChecksPath -ChildPath $_) -File -Include "*.sql", "*.ps1" -Recurse } |
-        Where-Object { $file = $_; $null -eq $Check -or @( $Check | Where-Object { $file.BaseName -like $_ -or $file.Name -like $_ } ).Count -gt 0 } |
+        Where-Object { $null -eq $Check -or (Test-CheckName -File $_ -Name $Check) } |
         Sort-Object -Property Name )
     If ( $checks.Count -eq 0 -and $null -ne $Check ) {
         $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
             [System.ArgumentException]::new("No check matches '$( $Check -join "', '" )' in '$( $ChecksPath )'"),
             "CheckNotFound", [System.Management.Automation.ErrorCategory]::ObjectNotFound, $Check))
+    }
+
+    # Checks named with -Check always run, the lists in the settings are for the whole schedules
+    $include = @( $Settings.includeChecks | Where-Object { $_ } )
+    $exclude = @( $Settings.excludeChecks | Where-Object { $_ } )
+    If ( $null -eq $Check -and ( $include.Count + $exclude.Count ) -gt 0 ) {
+        # Compared with all schedules, as the same settings file can be used for Daily, Weekly and Frequent
+        $allChecks = @( Get-ChildItem -Path $ChecksPath -File -Include "*.sql", "*.ps1" -Recurse )
+        foreach ( $name in $include + $exclude ) {
+            If ( @( $allChecks | Where-Object { Test-CheckName -File $_ -Name $name } ).Count -eq 0 ) {
+                Write-Log -Message "'$( $name )' in includeChecks/excludeChecks matches no check" -Severity WARNING
+            }
+        }
+        $scheduled = $checks
+        $checks = @( $scheduled | Where-Object {
+            ( $include.Count -eq 0 -or (Test-CheckName -File $_ -Name $include) ) -and
+            ( $exclude.Count -eq 0 -or -not (Test-CheckName -File $_ -Name $exclude) )
+        } )
+        $leftOut = @( $scheduled | Where-Object { $checks -notcontains $_ } )
+        If ( $leftOut.Count -gt 0 ) {
+            Write-Log -Message "Left out by includeChecks/excludeChecks: $( $leftOut.BaseName -join ', ' )" -Severity INFO
+        }
     }
 
     foreach ( $checkFile in $checks ) {
@@ -155,18 +194,45 @@ function Invoke-SystemMonitor {
     }
 
     $failed = @( $results | Where-Object { $_.Success -eq $false } )
-    Write-Log -Message "SystemMonitor $( $runName ) finished: $( $results.Count - $failed.Count ) ok, $( $failed.Count ) failed" -Severity INFO
+    $summary = "$( $results.Count - $failed.Count ) ok, $( $failed.Count ) failed"
+    Write-Log -Message "SystemMonitor $( $runName ) finished: $( $summary )" -Severity INFO
 
-    If ( $failed.Count -gt 0 -and [String]::IsNullOrEmpty($Settings.notificationGroup) -eq $false ) {
+    If ( $null -ne $runLog ) {
+        Remove-AdditionalLogfile -Name "SystemMonitorRun"
+    }
+
+    # notifySuccess is for the scheduled runs, not for checks named with -Check
+    $notifySuccess = $null -eq $Check -and @( $Settings.notifySuccess ) -contains $Schedule
+    $sent = $false
+    If ( $hasGroup -and ( $failed.Count -gt 0 -or $notifySuccess ) ) {
+        If ( $failed.Count -gt 0 ) {
+            $subject = "$( $failed.Count ) check(s) failed"
+            $lines = @( $failed | ForEach-Object { "$( $_.Check ): $( $_.Error )" } )
+        } else {
+            $subject = If ( $results.Count -gt 0 ) { "everything is ok" } else { "no check was run" }   # e.g. all left out
+            $lines = @( $results | ForEach-Object { "$( $_.Check ): ok" } )
+        }
+        $notification = @{
+            Name    = $Settings.notificationGroup
+            Subject = "SystemMonitor $( $runName ) on $( $env:COMPUTERNAME ): $( $subject )"
+            Message = ( $lines + "Summary: $( $summary ), log: $( Get-Logfile )" ) -join "`n"
+        }
+        If ( $null -ne $runLog ) {
+            $notification.Attachment = $runLog
+        }
         try {
-            Send-GroupNotification -Name $Settings.notificationGroup `
-                -Subject "SystemMonitor $( $runName ) on $( $env:COMPUTERNAME ): $( $failed.Count ) check(s) failed" `
-                -Message (( $failed | ForEach-Object { "$( $_.Check ): $( $_.Error )" } ) -join "`n")
+            [void](Send-GroupNotification @notification)   # some channels return the answer of their server
+            $sent = $true
         } catch {
             $failMessage = "Notification to group '$( $Settings.notificationGroup )' failed: $( $_.Exception.Message )"
             Write-Log -Message $failMessage -Severity ERROR -WriteToHostToo $false   # see the check failures above
             Write-Warning -Message $failMessage
         }
+    }
+
+    # Everything in it is in the main log, too, so it is only kept when it was sent
+    If ( $null -ne $runLog -and $sent -eq $false ) {
+        Remove-Item -Path $runLog -Force -ErrorAction SilentlyContinue
     }
 
     $results

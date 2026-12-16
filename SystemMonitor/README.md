@@ -7,7 +7,7 @@ Runs maintenance checks on an Apteco system daily, weekly and every few minutes 
 ## Installation
 
 ```powershell
-Install-Module SystemMonitor   # also installs WriteLog (0.11.0+), PSNotify and powershell-yaml
+Install-Module SystemMonitor   # also installs WriteLog (0.11.0+), PSNotify (0.3.0+) and powershell-yaml
 ```
 
 Until SystemMonitor and WriteLog 0.11.0 are on the PowerShell Gallery, copy the folders `SystemMonitor/SystemMonitor` and `WriteLog/WriteLog` of this repository into a folder of `$env:PSModulePath` (e.g. `C:\Program Files\WindowsPowerShell\Modules`) and run `Install-Module PSNotify, powershell-yaml`. WriteLog 0.10.x from the Gallery is not enough, SystemMonitor will not import with it.
@@ -19,7 +19,8 @@ Until SystemMonitor and WriteLog 0.11.0 are on the PowerShell Gallery, copy the 
 
 | Permission | Needed by |
 |---|---|
-| `SELECT`/`DELETE` on `JobQueue`, `JobQueueCommands`, `JobQueueResults` (`database`) | job queue cleanup, orphans, failed delivery job sizes |
+| `SELECT`/`DELETE` on `JobQueue`, `JobQueueCommands`, `JobQueueResults` (`database`) | job queue cleanup, orphans, failed delivery job sizes, workflow counts |
+| `SELECT` on `DeliveryHeartbeat`, `WorkflowHeartbeat`, `DeliveryActionState`, `WorkflowActionState` (`database`) | heartbeats, delivery and workflow counts |
 | `SELECT` on `ArchiveLog` (`archiveLog.database`) | archive counts |
 | `SELECT` on `SystemInfo` (`database`) | FastStats builds |
 | `ALTER` on `JourneyHistory` | JourneyHistory truncate |
@@ -27,7 +28,8 @@ Until SystemMonitor and WriteLog 0.11.0 are on the PowerShell Gallery, copy the 
 | `SELECT`/`DELETE` on `DeletionControl` | DeletionControl duplicates |
 | `SELECT` on `CheckPoint`, `DELETE` on `Deletions` (`stagingDeletions.database`) | staging Deletions cleanup |
 | `ALTER` on the tables | index reorganization |
-| `VIEW DATABASE STATE` | database and table sizes, index reorganization |
+| Access to the databases, and `SELECT` on the tables to be listed (e.g. `db_datareader`) | database and table sizes |
+| `VIEW DATABASE STATE` | index reorganization |
 | `VIEW SERVER STATE` | unused indexes |
 
   The job queue cleanups run `CHECKPOINT` between their batches only when the database uses SIMPLE recovery and the account is `db_owner`, `db_backupoperator` or sysadmin; otherwise they leave it out (no extra rights needed, SQL Server checkpoints on its own; with FULL recovery only log backups free the log).
@@ -56,11 +58,14 @@ sqlUser: systemmonitor                # optional SQL Server login instead, needs
 sqlPassword: ApSec2|Machine|...       # encrypted with Convert-PlaintextToSecure, see below
 database: WS_DB01                     # FastStats web service database, used by the *.sql checks
 notificationGroup: Ops                # PSNotify group informed about failed checks, empty = no notification
+notifySuccess: [ Daily, Weekly ]      # optional, also send a message when all checks of these schedules are ok
 logfile: D:\Monitor\systemmonitor.log  # empty = systemmonitor.log next to the settings file
 csvFolder: D:\Monitor                 # all csv files, empty = folder of the logfile
+includeChecks: [ "10_cleanup*", "80_*" ]   # optional, only run these checks, empty = all
+excludeChecks: [ "70_*" ]             # optional, never run these checks
 
 archiveLog:
-  database: AR_DB01
+  database: PS_DB01_Archive           # the PeopleStage archive database, on some systems AR_DB01 or similar
 
 faststatsBuilds:                      # one entry per FastStats system
   - system: DB01                      # Name in dbo.SystemInfo
@@ -95,7 +100,7 @@ stagingDeletions:                     # opt-in, commented out in the example
 indexMaintenance:                     # opt-in, commented out in the example
   minFragmentation: 5
   maxMinutes: 120
-  databases: [ WS_DB01, RS_DB01, OB_DB01, fs_config, AR_DB01, PS_DB01 ]
+  databases: [ WS_DB01, RS_DB01, OB_DB01, fs_config, PS_DB01_Archive, PS_DB01 ]
 
 unusedIndexes:                        # opt-in, commented out in the example
   minSizeMB: 100
@@ -116,6 +121,30 @@ logWatch:
   files:                              # WriteLog logfiles to watch, wildcards allowed
     - C:\Apteco\Scripts\*\*.log
 ```
+
+### Different users for different checks
+
+Use one settings file per user and split the checks with `includeChecks` (only these) and `excludeChecks` (all but these, also wins over `includeChecks`). Names work like `-Check`: with or without extension, wildcards allowed. They apply to all schedules, so `10_*` also means the weekly and frequent checks starting with `10_`. The log lists the checks left out, and a name that matches no check is logged as a warning.
+
+```yaml
+# D:\Monitor\admin\settings.yaml
+sqlUser: monitor_admin
+includeChecks: [ "10_cleanup*", "50_truncate*" ]
+```
+
+```yaml
+# D:\Monitor\reader\settings.yaml
+sqlUser: monitor_reader
+excludeChecks: [ "10_cleanup*", "50_truncate*" ]
+```
+
+```powershell
+# Without -TaskName the second task would overwrite the first one
+Register-SystemMonitorTask -Schedule Daily -At "03:00" -SettingsFile D:\Monitor\admin\settings.yaml -TaskName "SystemMonitor Daily Admin"
+Register-SystemMonitorTask -Schedule Daily -At "03:30" -SettingsFile D:\Monitor\reader\settings.yaml -TaskName "SystemMonitor Daily Reader"
+```
+
+Keep the settings files in separate folders (or set different `logfile`s), so the runs do not share log, csv and state files. For another Windows account add `-Credential`.
 
 ### SQL Server login
 
@@ -140,6 +169,7 @@ Everything lands in the folder of the settings file unless `logfile`/`csvFolder`
 | File | From | Content |
 |---|---|---|
 | `systemmonitor.log` (+ `.1.log` ... `.8.log`) | every run | WriteLog log of all checks, rotated weekly |
+| `runlogs\Daily_<timestamp>.log`, `runlogs\Weekly_<timestamp>.log` | Daily, Weekly, with `notificationGroup` | log of a single run, attached to the notification. Deleted right away when nothing was sent, otherwise by the weekly log rotation after 30 days |
 | `failed_delivery_jobs_daily.csv` | Daily | `Date;Jobs;AvgUncompressedLength;AvgResultMB;MaxResultMB` of `PS_LISTFAILEDDELIVERIES` jobs |
 | `archivelog_daily.csv` | Daily, `archiveLog` | `Date;Archived` |
 | `faststats_builds_daily.csv` | Daily, `faststatsBuilds` | `Date;System;LoadDate;LoadAgeDays;LastLogWrite;ProblemLines` |
@@ -163,6 +193,9 @@ Every `*.sql` and `*.ps1` file in `Checks/Daily`, `Checks/Weekly` or `Checks/Fre
 | Schedule | Check | What it does |
 |---|---|---|
 | Daily | `05_failed_delivery_job_sizes.ps1` | Appends `Date;Jobs;AvgUncompressedLength;AvgResultMB;MaxResultMB` per day for `PS_LISTFAILEDDELIVERIES` jobs in the job queue to `failed_delivery_jobs_daily.csv`. Growing sizes point to unshortened delivery messages (see `40_shorten_delivery_messages`). Same csv logic as the archive counts, runs before the job queue cleanup |
+| Daily | `06_heartbeats.ps1` | Logs the last `LastUpdated` per system in `dbo.DeliveryHeartbeat` and `dbo.WorkflowHeartbeat` (only rows with a `MachineIdentity`) and fails when it is older than 20 minutes or missing. Compared with the local time of the SQL Server |
+| Daily | `07_delivery_counts.ps1` | Logs how many deliveries in `dbo.DeliveryActionState` started today, yesterday and in the last 14 and 30 days (calendar days including today), in total and per `ActionStatus`. Only informs |
+| Daily | `08_workflow_counts.ps1` | The same for `dbo.WorkflowActionState` by `LastStarted` per `ActionType`. These rows are updated with every run, so each action only counts once with its last run. Their last jobs are looked up in `dbo.JobQueue` and counted per `JobStatus`, or as "not in the job queue anymore". Repeated runs are counted from `dbo.JobQueue` by `TimeAdded` per `JobType` and `JobStatus`, only for the job types used by workflow actions. Only informs |
 | Daily | `10_cleanup_old_jobqueue.sql` | Deletes jobs older than 30 days with their commands and results, up to 1,000,000 jobs per run, in batches of 5000 |
 | Daily | `20_archivelog_daily_counts.ps1` | Appends `Date;Archived` per day from `dbo.ArchiveLog` (`DeletedOn`) in `archiveLog.database` to `archivelog_daily.csv`. Continues after the last date in the csv, reads the whole table when there is no csv yet, never writes today, writes 0 for a yesterday without archiving |
 | Daily | `25_faststats_builds.ps1` | Per system in `faststatsBuilds`: logs the last `LoadDate` of `dbo.SystemInfo` (in `database`, format `loadDateFormat`, default `ddMMyy`) and fails when it is more than `maxLoadAgeDays` (default 1) days ago. Fails with the lines matching `problemPattern` in `problemFiles` (default `build_log.txt`, `DataBuilderLog.txt`), but only in the lines written since the last scan, so one build is reported once: `build_log.txt` keeps growing over all builds, a file seen for the first time is only read from its last `Build process starting...`; a rewritten file (`DataBuilderLog.txt`, new first line or shorter) is read from the start. `Name` in `dbo.SystemInfo` may carry trailing blanks (`char(8)`). Appends a row per system to `faststats_builds_daily.csv`. Let the Daily task start after the nightly build, otherwise it sees the build of the day before |
@@ -172,7 +205,7 @@ Every `*.sql` and `*.ps1` file in `Checks/Daily`, `Checks/Weekly` or `Checks/Fre
 | Daily | `50_truncate_journeyhistory.ps1` | Empties `dbo.JourneyHistory` with `TRUNCATE TABLE` in `journeyHistory.database` and logs how many rows were removed. Only runs when the `journeyHistory` section is set |
 | Daily | `60_delete_deletioncontrol_duplicates.ps1` | Looks for duplicate rows in `dbo.DeletionControl` (same `TableName`/`TableId`) in `deletionControl.database` and logs their number per `TableName`. Only if there are any, they are deleted and the row with the lowest `Id` is kept. Only runs when the `deletionControl` section is set |
 | Daily | `70_disk_space_daily.ps1` | Appends today's `Drive;SizeGB;FreeGB` of every local fixed drive to `disk_space_daily.csv` |
-| Daily | `80_database_sizes.ps1` | Appends today's `Database;DataMB;DataUsedMB;LogMB;LogUsedMB` of all online user databases on `sqlServer` this account can access to `database_sizes_daily.csv`, and `Database;Table;Rows;ReservedMB;DataMB;IndexMB` of their tables from 10 MB on to `table_sizes_daily.csv` (`DataMB` includes the clustered index, `IndexMB` is all non-clustered indexes). Databases that cannot be read are notified, the others are still written. Needs `VIEW DATABASE STATE` |
+| Daily | `80_database_sizes.ps1` | Appends today's `Database;DataMB;DataUsedMB;LogMB;LogUsedMB` of all online user databases on `sqlServer` this account can access to `database_sizes_daily.csv`, and `Database;Table;Rows;ReservedMB;DataMB;IndexMB` of their tables from 10 MB on to `table_sizes_daily.csv` (`DataMB` includes the clustered index, `IndexMB` is all non-clustered indexes). Databases that cannot be read are notified, the others are still written. Needs no `VIEW DATABASE STATE`, but tables the account has no permission on are missing from the csv |
 | Weekly | `10_delete_orphaned_jobqueueresults.sql` | Deletes `JobQueueResults` rows whose job is gone from `JobQueue` |
 | Weekly | `20_delete_orphaned_jobqueuecommands.sql` | Same for `JobQueueCommands` |
 | Weekly | `30_rotate_logs.ps1` | Rotates the SystemMonitor log and `logRotation.files` with WriteLog's `Invoke-LogfileRotation` (`name.log` -> `name.1.log` ... `name.<keep>.log`) |
@@ -213,6 +246,7 @@ Get-ChildItem "$( (Get-Module SystemMonitor -ListAvailable)[0].ModuleBase )\Chec
 Unregister-ScheduledTask -TaskName "SystemMonitor Daily" -Confirm:$false
 ```
 
+- Daily and Weekly attach a log of only that run to the notification. Only email targets get the file, e.g. Teams gets the message and the path of the log. With `notifySuccess` there is also a message when everything is ok.
 - When checks fail, one message listing them is sent to the group, and the run ends with an error, so the task's last run result shows the failure. Each failed check is an `ERROR` line in the log and a warning on the console, so the run goes on to the other checks and the notification even when the caller has `$ErrorActionPreference = 'Stop'`.
 - Use another settings file with `-SettingsFile` and your own checks folder with `-ChecksPath` (with `Daily`, `Weekly` and/or `Frequent` subfolders).
 - Without `-Credential`, the task runs as the current user without a stored password (S4U). That only reaches local resources: pass `-Credential` when the SQL Server is on another machine.
@@ -228,13 +262,13 @@ Unregister-ScheduledTask -TaskName "SystemMonitor Daily" -Confirm:$false
 | Parameter | Default | |
 |---|---|---|
 | `-Schedule` | | `Daily`, `Weekly` or `Frequent`: runs all checks of that folder. Optional with `-Check` |
-| `-Check` | | Names of single checks, with or without extension, wildcards allowed |
+| `-Check` | | Names of single checks, with or without extension, wildcards allowed. Run even when `includeChecks`/`excludeChecks` leave them out |
 | `-SettingsFile` | `%ProgramData%\AptecoPSModules\SystemMonitor\settings.yaml` | Must exist, otherwise the run stops. Log and csv files go next to it unless `logfile`/`csvFolder` are set |
 | `-ChecksPath` | `Checks` folder of the module | Folder with the `Daily`/`Weekly`/`Frequent` subfolders |
 
 Returns one object per check with `Check`, `Success`, `Seconds` and `Error`.
 
-**Register-SystemMonitorTask** creates or overwrites `\Apteco\SystemMonitor <Schedule>`, running the same PowerShell (`powershell.exe` or `pwsh.exe`) it was called from. Later runs are skipped while one is still running.
+**Register-SystemMonitorTask** creates or overwrites `\Apteco\SystemMonitor <Schedule>` (or `\Apteco\<TaskName>`), running the same PowerShell (`powershell.exe` or `pwsh.exe`) it was called from. Later runs are skipped while one is still running.
 
 | Parameter | Default | |
 |---|---|---|
@@ -245,3 +279,4 @@ Returns one object per check with `Check`, `Success`, `Seconds` and `Error`.
 | `-Credential` | | Account with stored password; without it the current user via S4U (local resources only) |
 | `-SettingsFile` | `%ProgramData%\AptecoPSModules\SystemMonitor\settings.yaml` | Created from the example when missing |
 | `-ChecksPath` | | Passed on to `Invoke-SystemMonitor` when given |
+| `-TaskName` | `SystemMonitor <Schedule>` | Own name, needed for a second task with the same schedule |
