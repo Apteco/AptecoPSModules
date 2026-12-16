@@ -9,6 +9,7 @@ function Invoke-SystemMonitor {
     With -Check only the named checks run; without -Schedule they are looked up in
     the Daily, Weekly and Frequent folder.
     SQL files run against sqlServer/database from the settings file with Windows authentication,
+    or with the SQL Server login sqlUser and its EncryptCredential-encrypted sqlPassword when set,
     PRINT/RAISERROR messages are written to the log. PowerShell files are executed and
     their output is written to the log; they can use $Settings (the parsed settings file),
     $csvFolder (csvFolder from the settings, default the folder of the logfile),
@@ -77,6 +78,20 @@ function Invoke-SystemMonitor {
     }
     [void](New-Item -Path (Split-Path -Path $logfile -Parent) -ItemType Directory -Force)
     Set-Logfile -Path $logfile
+
+    # Used by Invoke-SqlQuery; reset on every run, the module scope outlives a run in the same session
+    $Script:sqlCredential = $null
+    If ( -not [String]::IsNullOrEmpty($Settings.sqlUser) ) {
+        try {
+            $password = ConvertTo-SecureString -String (Convert-SecureToPlaintext -String $Settings.sqlPassword -ErrorAction Stop) -AsPlainText -Force
+        } catch {
+            $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
+                [System.Security.Cryptography.CryptographicException]::new("sqlPassword in '$( $SettingsFile )' cannot be decrypted, encrypt it with Convert-PlaintextToSecure as the account of the task on this machine: $( $_.Exception.Message )", $_.Exception),
+                "SqlPasswordInvalid", [System.Management.Automation.ErrorCategory]::InvalidData, $SettingsFile))
+        }
+        $password.MakeReadOnly()
+        $Script:sqlCredential = [System.Data.SqlClient.SqlCredential]::new($Settings.sqlUser, $password)
+    }
 
     # All csv files of the checks go here
     $csvFolder = $Settings.csvFolder
