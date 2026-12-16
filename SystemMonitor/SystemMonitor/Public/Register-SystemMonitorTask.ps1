@@ -5,8 +5,8 @@ function Register-SystemMonitorTask {
     Creates or updates the Windows scheduled task that runs Invoke-SystemMonitor
 
 .DESCRIPTION
-    Registers the task "\Apteco\SystemMonitor <Schedule>". Running it again with other
-    values overwrites the existing task. SettingsFile and ChecksPath are passed on to
+    Registers the task "\Apteco\SystemMonitor <Schedule>", or "\Apteco\<TaskName>". Running it again
+    with other values overwrites the existing task of that name. SettingsFile and ChecksPath are passed on to
     Invoke-SystemMonitor when given. When the settings file does not exist yet, it is
     created from settings.example.yaml, review it before the first run.
 
@@ -36,11 +36,18 @@ function Register-SystemMonitorTask {
 .PARAMETER ChecksPath
     Own checks folder, passed on to Invoke-SystemMonitor when given
 
+.PARAMETER TaskName
+    Name of the task, default "SystemMonitor <Schedule>". Needed for a second task with the same
+    schedule, e.g. with another settings file or account
+
 .EXAMPLE
     Register-SystemMonitorTask -Schedule Daily -At "03:00"
 
 .EXAMPLE
     Register-SystemMonitorTask -Schedule Weekly -DayOfWeek Sunday -At "04:00" -Credential (Get-Credential)
+
+.EXAMPLE
+    Register-SystemMonitorTask -Schedule Daily -SettingsFile D:\Monitor\admin\settings.yaml -TaskName "SystemMonitor Daily Admin"
 
 .NOTES
     Author:  florian.von.bracht@apteco.de
@@ -55,6 +62,7 @@ function Register-SystemMonitorTask {
         ,[Parameter(Mandatory=$false)][PSCredential]$Credential
         ,[Parameter(Mandatory=$false)][String]$SettingsFile = "$( $env:ProgramData )/AptecoPSModules/SystemMonitor/settings.yaml"
         ,[Parameter(Mandatory=$false)][String]$ChecksPath
+        ,[Parameter(Mandatory=$false)][ValidateNotNullOrEmpty()][String]$TaskName = "SystemMonitor $( $Schedule )"
     )
 
     If ( (Test-Path -Path $SettingsFile) -eq $false ) {
@@ -83,7 +91,7 @@ function Register-SystemMonitorTask {
     }
 
     $taskParams = @{
-        TaskName    = "SystemMonitor $( $Schedule )"
+        TaskName    = $TaskName
         TaskPath    = "\Apteco\"
         Description = "Apteco SystemMonitor, $( $Schedule.ToLower() ) checks"
         Action      = $action

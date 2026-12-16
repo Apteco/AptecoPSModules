@@ -8,15 +8,18 @@ sqlServer: localhost                  # SQL Server instance, Windows authenticat
 # sqlPassword: ApSec2|Machine|...      # "secret" | Convert-PlaintextToSecure, run as the task account on this machine
 database: WS_DB01                     # FastStats web service database, used by the *.sql checks
 notificationGroup: ""                 # PSNotify group informed about failed checks, empty = no notification
+# notifySuccess: [ Daily, Weekly ]     # also send a message when all checks of these schedules are ok
 # logfile: D:\Monitor\systemmonitor.log   # empty = systemmonitor.log next to this settings file
 # csvFolder: D:\Monitor                   # all csv files of the checks, empty = folder of the logfile
+# includeChecks: [ "10_cleanup*", "80_*" ] # only run these checks, empty = all; names apply to Daily, Weekly and Frequent
+# excludeChecks: [ "70_*" ]               # never run these checks
 
 # Always on, daily csv files in csvFolder: failed_delivery_jobs_daily.csv (PS_LISTFAILEDDELIVERIES job sizes),
 # disk_space_daily.csv, database_sizes_daily.csv and table_sizes_daily.csv (all user databases on sqlServer)
 
 # Daily: appends the number of archived records per day (ArchiveLog.DeletedOn) to archivelog_daily.csv
 archiveLog:
-  database: AR_DB01
+  database: PS_DB01_Archive           # the PeopleStage archive database, on some systems AR_DB01 or similar
 
 # Daily, per FastStats system: logs the last LoadDate of dbo.SystemInfo (in database) and fails when it is older than
 # maxLoadAgeDays; fails with new problem lines in build_log.txt/DataBuilderLog.txt; writes faststats_builds_daily.csv;
@@ -73,7 +76,7 @@ orbitLogs:
 #    - RS_DB01
 #    - OB_DB01
 #    - fs_config
-#    - AR_DB01
+#    - PS_DB01_Archive
 #    - PS_DB01
 
 # Weekly: reports non-clustered indexes of at least minSizeMB that were not read for unusedDays or never

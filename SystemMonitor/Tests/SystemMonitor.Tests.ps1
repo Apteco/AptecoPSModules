@@ -117,6 +117,73 @@ Describe "Invoke-SystemMonitor" {
         $result.Check | Should -Be @( "10_ok.ps1" )
     }
 
+    It "Limits the schedule to includeChecks without excludeChecks, -Check overrides both" {
+        $include = New-TestSettings -Extra 'includeChecks: [ "20_*" ]'
+        (Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile $include).Check | Should -Be "20_query.sql"
+        (Invoke-SystemMonitor -Schedule Daily -Check "10_ok" -ChecksPath $checks -SettingsFile $include).Check | Should -Be "10_ok.ps1"
+
+        $exclude = New-TestSettings -Extra 'excludeChecks: 20_query.sql'
+        (Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile $exclude).Check | Should -Be "10_ok.ps1"
+
+        $both = New-TestSettings -Extra "includeChecks: [ `"*_ok`", `"20_*`" ]`nexcludeChecks: [ `"20_*`" ]"
+        (Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile $both).Check | Should -Be "10_ok.ps1"
+    }
+
+    It "Warns about names in excludeChecks that match no check of any schedule" {
+        $settings = Join-Path $TestDrive "typo/settings.yaml"
+        New-Item -Path (Split-Path $settings) -ItemType Directory -Force | Out-Null
+        Set-Content -Path $settings -Value "sqlServer: testserver`ndatabase: TestDB`nexcludeChecks: [ 10_broken, 99_typo ]"
+        (Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile $settings).Count | Should -Be 2
+        $log = Get-Content (Join-Path (Split-Path $settings) "systemmonitor.log") -Raw
+        $log | Should -Match "'99_typo' in includeChecks/excludeChecks matches no check"
+        $log | Should -Not -Match "'10_broken' in"   # a weekly check
+    }
+
+    It "Attaches the log of the run to the notification of Daily and keeps it only when it was sent" {
+        $folder = Join-Path $TestDrive "runlog_$( [guid]::NewGuid() )"
+        New-Item -Path $folder -ItemType Directory -Force | Out-Null
+        $settings = New-TestSettings -Extra "excludeChecks: [ 99_none ]"
+        ( Get-Content $settings ) -replace "^logfile:.*", "logfile: $( Join-Path $folder "monitor.log" )" | Set-Content $settings
+        $failing = Join-Path $folder "checks"
+        New-Item -Path "$failing/Daily" -ItemType Directory -Force | Out-Null
+        Set-Content -Path "$failing/Daily/10_broken.ps1" -Value 'throw "disk is full"'
+        Mock -ModuleName SystemMonitor Send-GroupNotification { "answer of the server" }
+
+        # All ok and no notifySuccess: nothing sent, no file left
+        Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile $settings | Out-Null
+        Get-ChildItem "$folder/runlogs" | Should -BeNullOrEmpty
+
+        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $failing -SettingsFile $settings -ErrorAction SilentlyContinue
+        @( $result ).Check | Should -Be "10_broken.ps1"   # the answer is no result
+        $runLog = @( Get-ChildItem "$folder/runlogs" )
+        $runLog.Count | Should -Be 1
+        $content = Get-Content $runLog.FullName -Raw
+        $content | Should -Match "Daily started"
+        $content | Should -Match "ERROR\t\[10_broken\] Failed"
+        $content | Should -Match "finished: 0 ok, 1 failed"
+        $content | Should -Not -Match "10_ok"   # the run before
+        Should -Invoke -ModuleName SystemMonitor Send-GroupNotification -Times 1 -Exactly -ParameterFilter { $Attachment -eq $runLog.FullName }
+        Remove-Item $runLog.FullName
+
+        # Sending failed
+        Mock -ModuleName SystemMonitor Send-GroupNotification { throw "no connection" }
+        Invoke-SystemMonitor -Schedule Daily -ChecksPath $failing -SettingsFile $settings -ErrorAction SilentlyContinue | Out-Null
+        Get-ChildItem "$folder/runlogs" | Should -BeNullOrEmpty
+        Get-Content "$folder/monitor.log" -Raw | Should -Match "Notification to group 'Ops' failed: no connection"
+    }
+
+    It "Reports success only for the schedules in notifySuccess, and never without any check" {
+        $settings = New-TestSettings -Extra "notifySuccess: [ Daily ]"
+        Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile $settings | Out-Null
+        Invoke-SystemMonitor -Schedule Weekly -Check "20_ok" -ChecksPath $checks -SettingsFile $settings | Out-Null
+        Should -Invoke -ModuleName SystemMonitor Send-GroupNotification -Times 1 -Exactly
+        Should -Invoke -ModuleName SystemMonitor Send-GroupNotification -Times 1 -Exactly -ParameterFilter { $Subject -like "*Daily*everything is ok" -and $Message -match "10_ok.ps1: ok" -and $Message -match "Summary: 2 ok, 0 failed" }
+
+        $empty = New-TestSettings -Extra "notifySuccess: [ Daily ]`nexcludeChecks: [ `"*`" ]"
+        Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile $empty | Out-Null
+        Should -Invoke -ModuleName SystemMonitor Send-GroupNotification -Times 1 -Exactly -ParameterFilter { $Subject -like "*no check was run" }
+    }
+
     It "Stops when no check matches" {
         { Invoke-SystemMonitor -Check "nope" -ChecksPath $checks -SettingsFile (New-TestSettings) } | Should -Throw "No check matches*"
     }
@@ -188,6 +255,82 @@ Describe "Check 05_failed_delivery_job_sizes" {
         Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 1 -ParameterFilter { $Database -eq "TestDB" -and $Query -match "JobType = 'PS_LISTFAILEDDELIVERIES'" }
         ( Get-Content $csv )[0] | Should -Be '"Date";"Jobs";"AvgUncompressedLength";"AvgResultMB";"MaxResultMB"'
         ( Get-Content $csv )[1] | Should -Be "`"$( [DateTime]::Today.AddDays(-1).ToString("yyyy-MM-dd") )`";`"4`";`"123456`";`"1.5`";`"12.25`""
+    }
+
+}
+
+Describe "Check 06_heartbeats" {
+
+    BeforeAll {
+        $checksPath = New-ChecksPathWith -Schedule Daily -Check "06_heartbeats.ps1"
+        $now = [DateTime]::Now
+    }
+
+    It "Passes up to 20 minutes and fails for an older or missing heartbeat" {
+        Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "DeliveryHeartbeat" } {
+            [PSCustomObject]@{ FriendlyName = "db01"; LastUpdated = $now.AddMinutes(-20); AgeMinutes = 20; ServerTime = $now }
+        }
+        Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "WorkflowHeartbeat WHERE MachineIdentity IS NOT NULL" } {
+            [PSCustomObject]@{ FriendlyName = "db01"; LastUpdated = $now.AddMinutes(-1); AgeMinutes = 1; ServerTime = $now }
+        }
+        ( Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings) ).Success | Should -BeTrue
+
+        Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "DeliveryHeartbeat" } {
+            [PSCustomObject]@{ FriendlyName = "db01"; LastUpdated = $now.AddMinutes(-21); AgeMinutes = 21; ServerTime = $now }
+        }
+        Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "WorkflowHeartbeat" } {}
+        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings) -ErrorAction SilentlyContinue
+        $result.Error | Should -Match "Delivery heartbeat of db01: .* 21 minute\(s\) old \(limit 20\)"
+        $result.Error | Should -Match "Workflow has no heartbeat"
+    }
+
+    It "Still checks the workflow when the delivery heartbeat cannot be read" {
+        Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "DeliveryHeartbeat" } { throw "permission denied" }
+        Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "WorkflowHeartbeat" } {
+            [PSCustomObject]@{ FriendlyName = "db01"; LastUpdated = $now.AddMinutes(-90); AgeMinutes = 90; ServerTime = $now }
+        }
+        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings) -ErrorAction SilentlyContinue
+        $result.Error | Should -Match "Delivery heartbeat cannot be read: permission denied"
+        $result.Error | Should -Match "Workflow heartbeat of db01: .* 90 minute"
+    }
+
+}
+
+Describe "Checks 07_delivery_counts and 08_workflow_counts" {
+
+    BeforeEach {
+        $folder = New-Item -Path (Join-Path $TestDrive "counts_$( [guid]::NewGuid() )") -ItemType Directory
+        $settings = Join-Path $folder "settings.yaml"
+        Set-Content -Path $settings -Value "sqlServer: testserver`ndatabase: TestDB"
+    }
+
+    It "Logs the total and one line per ActionStatus" {
+        Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "FROM dbo.DeliveryActionState" -and $Query -match "ActionStatus" -and $Database -eq "TestDB" } {
+            [PSCustomObject]@{ GroupName = "Delivered"; Today = 1; Yesterday = 2; Last14 = 5; Last30 = 9 }
+            [PSCustomObject]@{ GroupName = "Failed"; Today = 0; Yesterday = 1; Last14 = 1; Last30 = 2 }
+        }
+        ( Invoke-SystemMonitor -Schedule Daily -ChecksPath (New-ChecksPathWith -Schedule Daily -Check "07_delivery_counts.ps1") -SettingsFile $settings ).Success | Should -BeTrue
+        $log = Get-Content (Join-Path $folder "systemmonitor.log") -Raw
+        $log | Should -Match "Deliveries, total: 1 today, 3 yesterday, 6 in 14 days, 11 in 30 days"
+        $log | Should -Match "Deliveries, Delivered: 1 today, 2 yesterday, 5 in 14 days, 9 in 30 days"
+        $log | Should -Match "Deliveries, Failed: 0 today, 1 yesterday, 1 in 14 days, 2 in 30 days"
+    }
+
+    It "Logs the workflow jobs per JobStatus, and zeros without rows" {
+        Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "FROM dbo.WorkflowActionState\r?\n" } {}
+        Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "LEFT JOIN dbo.JobQueue AS j" -and $Query -match "j.JobStatus" } {
+            [PSCustomObject]@{ GroupName = "done"; Today = 1; Yesterday = 1; Last14 = 2; Last30 = 4 }
+            [PSCustomObject]@{ GroupName = "not in the job queue anymore"; Today = 0; Yesterday = 0; Last14 = 0; Last30 = 3 }
+        }
+        Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "FROM dbo.JobQueue\r?\n" -and $Query -match "JobType IN \(SELECT" } {
+            [PSCustomObject]@{ GroupName = "PS_BLOCK done"; Today = 5; Yesterday = 6; Last14 = 20; Last30 = 40 }
+        }
+        ( Invoke-SystemMonitor -Schedule Daily -ChecksPath (New-ChecksPathWith -Schedule Daily -Check "08_workflow_counts.ps1") -SettingsFile $settings ).Success | Should -BeTrue
+        $log = Get-Content (Join-Path $folder "systemmonitor.log") -Raw
+        $log | Should -Match "Workflow actions by last start, total: 0 today"
+        $log | Should -Match "Last job of the workflow actions, total: 1 today, 1 yesterday, 2 in 14 days, 7 in 30 days"
+        $log | Should -Match "Last job of the workflow actions, not in the job queue anymore: 0 today"
+        $log | Should -Match "All workflow jobs, PS_BLOCK done: 5 today, 6 yesterday, 20 in 14 days, 40 in 30 days"
     }
 
 }
@@ -340,6 +483,19 @@ Describe "Check 30_rotate_logs" {
         $result.Success | Should -BeTrue
         Test-Path (Join-Path $TestDrive "plugin.1.log") | Should -BeTrue
         Test-Path (Join-Path $TestDrive "monitor.1.log") | Should -BeTrue
+    }
+
+    It "Deletes only run logs older than 30 days" {
+        $runLogs = New-Item -Path (Join-Path $TestDrive "runlogs") -ItemType Directory -Force
+        foreach ( $name in "Daily_20260101030000.log", "Weekly_20260102030000.log", "Daily_20260103030000.log", "other.log" ) {
+            Set-Content -Path (Join-Path $runLogs $name) -Value "x"
+            ( Get-Item (Join-Path $runLogs $name) ).LastWriteTime = [DateTime]::Now.AddDays(-31)
+        }
+        ( Get-Item (Join-Path $runLogs "Daily_20260103030000.log") ).LastWriteTime = [DateTime]::Now.AddDays(-29)
+
+        ( Invoke-SystemMonitor -Schedule Weekly -ChecksPath (New-ChecksPathWith -Schedule Weekly -Check "30_rotate_logs.ps1") -SettingsFile (New-TestSettings) ).Success | Should -BeTrue
+
+        ( Get-ChildItem $runLogs ).Name | Sort-Object | Should -Be @( "Daily_20260103030000.log", "other.log" )
     }
 
 }
@@ -606,7 +762,7 @@ Describe "Daily csv snapshots" {
         Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "sys.database_files" -and $Database -eq "WS_TEST" } {
             [PSCustomObject]@{ DataMB = [decimal]1024.5; DataUsedMB = [decimal]900; LogMB = [decimal]256; LogUsedMB = [decimal]12.3 }
         }
-        Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "dm_db_partition_stats" -and $Database -eq "WS_TEST" } {
+        Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Query -match "sys.allocation_units" -and $Database -eq "WS_TEST" } {
             [PSCustomObject]@{ TableName = "dbo.JobQueueResults"; Rows = 5000; ReservedMB = [decimal]800.2; DataMB = [decimal]790.1; IndexMB = [decimal]9.5 }
         }
         Mock -ModuleName SystemMonitor Invoke-SqlQuery -ParameterFilter { $Database -eq "BROKEN" } { throw "permission denied" }
@@ -615,7 +771,7 @@ Describe "Daily csv snapshots" {
 
         $result.Error | Should -Match "1 database\(s\) could not be read: BROKEN: permission denied"
         Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 1 -ParameterFilter { $Query -match "FROM sys.databases" -and $Database -eq "master" }
-        Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 1 -ParameterFilter { $Query -match "dm_db_partition_stats" -and $Parameters.minSizeMB -eq 10 }
+        Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 1 -ParameterFilter { $Query -match "sys.allocation_units" -and $Parameters.minSizeMB -eq 10 }
         ( Get-Content (Join-Path $folder "database_sizes_daily.csv") ) | Should -Be @( '"Date";"Database";"DataMB";"DataUsedMB";"LogMB";"LogUsedMB"', "`"$( $today )`";`"WS_TEST`";`"1024.5`";`"900`";`"256`";`"12.3`"" )
         ( Get-Content (Join-Path $folder "table_sizes_daily.csv") ) | Should -Be @( '"Date";"Database";"Table";"Rows";"ReservedMB";"DataMB";"IndexMB"', "`"$( $today )`";`"WS_TEST`";`"dbo.JobQueueResults`";`"5000`";`"800.2`";`"790.1`";`"9.5`"" )
     }
@@ -861,6 +1017,12 @@ Describe "Register-SystemMonitorTask" {
         }
     }
 
+
+    It "Registers the task under TaskName when given" {
+        Mock -ModuleName SystemMonitor Register-ScheduledTask {}
+        Register-SystemMonitorTask -Schedule Daily -SettingsFile (New-TestSettings) -TaskName "SystemMonitor Daily Admin"
+        Should -Invoke -ModuleName SystemMonitor Register-ScheduledTask -Times 1 -ParameterFilter { $TaskName -eq "SystemMonitor Daily Admin" }
+    }
 
     It "Creates missing settings from the example and registers a weekly task with them" {
         Mock -ModuleName SystemMonitor Register-ScheduledTask {}

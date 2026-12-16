@@ -1,6 +1,6 @@
 @{
 RootModule = 'SystemMonitor.psm1'
-ModuleVersion = '0.0.4'
+ModuleVersion = '0.0.5'
 GUID = 'b718ca23-dcac-4df1-811b-f52dfe9f2fea'
 Author = 'florian.von.bracht@apteco.de'
 CompanyName = 'Apteco GmbH'
@@ -14,7 +14,7 @@ Have a look at the GitHub repository for more information: https://github.com/Ap
 PowerShellVersion = '5.1'
 RequiredModules = @(
     @{ ModuleName = 'WriteLog'; ModuleVersion = '0.11.0' }
-    'PSNotify'
+    @{ ModuleName = 'PSNotify'; ModuleVersion = '0.3.0' }
     'EncryptCredential'
     'powershell-yaml'
 )
@@ -33,6 +33,12 @@ PrivateData = @{
         ProjectUri = 'https://github.com/Apteco/AptecoPSModules/tree/main/SystemMonitor'
         IconUri = 'https://www.apteco.de/sites/default/files/favicon_3.ico'
         ReleaseNotes = '
+0.0.5 includeChecks/excludeChecks in the settings and Register-SystemMonitorTask -TaskName, to split the
+      checks of one schedule over several settings files, SQL logins or task accounts;
+      table sizes no longer need VIEW DATABASE STATE; PS_DB01_Archive as archive database in the example;
+      new daily checks for the delivery and workflow heartbeats and the number of deliveries and workflow jobs;
+      Daily and Weekly attach the log of the run to the notification, notifySuccess also sends when all is ok;
+      needs PSNotify 0.3.0
 0.0.4 Fix: PowerShell checks ignored sqlUser/sqlPassword and used Windows authentication;
       the certificate check only runs when the sslCertificates section is set
 0.0.3 sqlUser/sqlPassword (EncryptCredential) for a SQL Server login instead of Windows authentication
