@@ -58,8 +58,7 @@ function Register-SystemMonitorTask {
     )
 
     If ( (Test-Path -Path $SettingsFile) -eq $false ) {
-        [void](New-Item -Path (Split-Path -Path $SettingsFile -Parent) -ItemType Directory -Force)
-        Copy-Item -Path "$( $Script:moduleRoot )/settings.example.yaml" -Destination $SettingsFile
+        [void](New-SystemMonitorSettings -Path $SettingsFile)
         Write-Warning -Message "Created '$( $SettingsFile )' from the example, please review it before the first run"
     }
 

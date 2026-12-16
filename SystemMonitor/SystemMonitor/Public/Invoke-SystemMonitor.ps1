@@ -24,7 +24,8 @@ function Invoke-SystemMonitor {
     Names of the checks to run, with or without extension, wildcards allowed, e.g. "30_ssl*"
 
 .PARAMETER SettingsFile
-    YAML settings file, see settings.example.yaml in the module folder
+    YAML settings file, see settings.example.yaml in the module folder or New-SystemMonitorSettings.
+    Without logfile in it, the log (and the csv files) go next to this file
 
 .PARAMETER ChecksPath
     Folder that contains the Daily, Weekly and/or Frequent subfolders, defaults to the checks shipped with this module
@@ -72,7 +73,7 @@ function Invoke-SystemMonitor {
 
     $logfile = $Settings.logfile
     If ( [String]::IsNullOrEmpty($logfile) ) {
-        $logfile = "$( $env:ProgramData )/AptecoPSModules/SystemMonitor/systemmonitor.log"
+        $logfile = Join-Path -Path (Split-Path -Path (Resolve-Path -Path $SettingsFile).Path -Parent) -ChildPath "systemmonitor.log"
     }
     [void](New-Item -Path (Split-Path -Path $logfile -Parent) -ItemType Directory -Force)
     Set-Logfile -Path $logfile

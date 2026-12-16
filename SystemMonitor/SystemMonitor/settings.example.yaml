@@ -1,12 +1,13 @@
 # SystemMonitor settings
-# Register-SystemMonitorTask copies this file to %ProgramData%\AptecoPSModules\SystemMonitor\settings.yaml
-# when it does not exist yet. Remove a section to skip its check.
+# New-SystemMonitorSettings copies this file to .\settings.yaml, Register-SystemMonitorTask to its -SettingsFile
+# (default %ProgramData%\AptecoPSModules\SystemMonitor\settings.yaml) when it does not exist yet.
+# Remove a section to skip its check.
 
 sqlServer: localhost                  # SQL Server instance, Windows authentication
 database: WS_DB01                     # FastStats web service database, used by the *.sql checks
 notificationGroup: ""                 # PSNotify group informed about failed checks, empty = no notification
-logfile: C:\ProgramData\AptecoPSModules\SystemMonitor\systemmonitor.log
-csvFolder: C:\ProgramData\AptecoPSModules\SystemMonitor   # all csv files of the checks, empty = folder of the logfile
+# logfile: D:\Monitor\systemmonitor.log   # empty = systemmonitor.log next to this settings file
+# csvFolder: D:\Monitor                   # all csv files of the checks, empty = folder of the logfile
 
 # Always on, daily csv files in csvFolder: failed_delivery_jobs_daily.csv (PS_LISTFAILEDDELIVERIES job sizes),
 # disk_space_daily.csv, database_sizes_daily.csv and table_sizes_daily.csv (all user databases on sqlServer)

@@ -32,7 +32,7 @@ Until SystemMonitor and WriteLog 0.11.0 are on the PowerShell Gallery, copy the 
 
   The job queue cleanups run `CHECKPOINT` between their batches only when the database uses SIMPLE recovery and the account is `db_owner`, `db_backupoperator` or sysadmin; otherwise they leave it out (no extra rights needed, SQL Server checkpoints on its own; with FULL recovery only log backups free the log).
 
-- **Local**: write access to `%ProgramData%\AptecoPSModules\SystemMonitor` (or `logfile`/`csvFolder`), delete access to the Orbit log folders, the FastStats build log folders and the files in `logRotation.files`, read access to the files in `logWatch.files`.
+- **Local**: write access to the folder of the settings file (or `logfile`/`csvFolder`), delete access to the Orbit log folders, the FastStats build log folders and the files in `logRotation.files`, read access to the files in `logWatch.files`.
 
 ## What changes data
 
@@ -46,7 +46,7 @@ Running single checks by hand with `-Check` changes data the same way, there is 
 
 ## Settings
 
-All settings live in one YAML file, by default `%ProgramData%\AptecoPSModules\SystemMonitor\settings.yaml`. `Register-SystemMonitorTask` creates it from [settings.example.yaml](SystemMonitor/settings.example.yaml) when it does not exist yet.
+All settings live in one YAML file, by default `%ProgramData%\AptecoPSModules\SystemMonitor\settings.yaml`, any other with `-SettingsFile`. `New-SystemMonitorSettings` creates `settings.yaml` in the current folder from [settings.example.yaml](SystemMonitor/settings.example.yaml), `Register-SystemMonitorTask` creates its `-SettingsFile` when it does not exist yet.
 
 Checks with their own section only run when that section is set: `archiveLog`, `faststatsBuilds`, `orbitLogs`, `journeyHistory`, `deliveryMessages`, `deletionControl`, `stagingDeletions`, `indexMaintenance`, `unusedIndexes`, `diskSpace`, `logWatch`. All other checks always run, `sslCertificates` and `logRotation` only adjust their defaults.
 
@@ -54,8 +54,8 @@ Checks with their own section only run when that section is set: `archiveLog`, `
 sqlServer: localhost                  # SQL Server instance, Windows authentication
 database: WS_DB01                     # FastStats web service database, used by the *.sql checks
 notificationGroup: Ops                # PSNotify group informed about failed checks, empty = no notification
-logfile: C:\ProgramData\AptecoPSModules\SystemMonitor\systemmonitor.log
-csvFolder: C:\ProgramData\AptecoPSModules\SystemMonitor   # all csv files, empty = folder of the logfile
+logfile: D:\Monitor\systemmonitor.log  # empty = systemmonitor.log next to the settings file
+csvFolder: D:\Monitor                 # all csv files, empty = folder of the logfile
 
 archiveLog:
   database: AR_DB01
@@ -117,7 +117,7 @@ logWatch:
 
 ## Files written
 
-Everything lands in `%ProgramData%\AptecoPSModules\SystemMonitor` unless `logfile`/`csvFolder` say otherwise. All csv files use `;`, UTF-8 and `.` as decimal separator; the daily ones get one row (or one row per drive/database/table) per day, a second run on the same day adds nothing.
+Everything lands in the folder of the settings file unless `logfile`/`csvFolder` say otherwise. All csv files use `;`, UTF-8 and `.` as decimal separator; the daily ones get one row (or one row per drive/database/table) per day, a second run on the same day adds nothing.
 
 | File | From | Content |
 |---|---|---|
@@ -170,6 +170,13 @@ Every `*.sql` and `*.ps1` file in `Checks/Daily`, `Checks/Weekly` or `Checks/Fre
 Set up a PSNotify group once (as the user the task will run as), then:
 
 ```powershell
+# Try it out in a folder of your own first: creates .\settings.yaml, log and csv files go next to it
+New-SystemMonitorSettings
+Invoke-SystemMonitor -Check "30_ssl*" -SettingsFile .\settings.yaml
+
+# Later the tasks can use the same file
+Register-SystemMonitorTask -Schedule Daily -At "03:00" -SettingsFile .\settings.yaml
+
 # Creates the settings file on first use and the tasks "\Apteco\SystemMonitor Daily", "...Weekly" and "...Frequent"
 Register-SystemMonitorTask -Schedule Daily -At "03:00"
 Register-SystemMonitorTask -Schedule Weekly -DayOfWeek Sunday -At "04:00"
@@ -194,7 +201,9 @@ Unregister-ScheduledTask -TaskName "SystemMonitor Daily" -Confirm:$false
 
 ## Functions
 
-`Get-Help Invoke-SystemMonitor -Full` and `Get-Help Register-SystemMonitorTask -Full` show the same in the console.
+`Get-Help Invoke-SystemMonitor -Full`, `Get-Help New-SystemMonitorSettings -Full` and `Get-Help Register-SystemMonitorTask -Full` show the same in the console.
+
+**New-SystemMonitorSettings** `[-Path ./settings.yaml]` copies the example settings to `-Path` and returns the file. An existing file is never overwritten.
 
 **Invoke-SystemMonitor**
 
@@ -202,7 +211,7 @@ Unregister-ScheduledTask -TaskName "SystemMonitor Daily" -Confirm:$false
 |---|---|---|
 | `-Schedule` | | `Daily`, `Weekly` or `Frequent`: runs all checks of that folder. Optional with `-Check` |
 | `-Check` | | Names of single checks, with or without extension, wildcards allowed |
-| `-SettingsFile` | `%ProgramData%\AptecoPSModules\SystemMonitor\settings.yaml` | Must exist, otherwise the run stops |
+| `-SettingsFile` | `%ProgramData%\AptecoPSModules\SystemMonitor\settings.yaml` | Must exist, otherwise the run stops. Log and csv files go next to it unless `logfile`/`csvFolder` are set |
 | `-ChecksPath` | `Checks` folder of the module | Folder with the `Daily`/`Weekly`/`Frequent` subfolders |
 
 Returns one object per check with `Check`, `Success`, `Seconds` and `Error`.
