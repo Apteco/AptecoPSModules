@@ -14,7 +14,7 @@ Until SystemMonitor and WriteLog 0.11.0 are on the PowerShell Gallery, copy the 
 
 ## Requirements
 
-- **Account of the task**: the user that set up the PSNotify group, because PSNotify keeps its channels per user. With Windows authentication it is also the SQL Server login.
+- **Account of the task**: the user that set up the PSNotify group, because PSNotify keeps its channels per user. With Windows authentication it is also the SQL Server login. With `sqlUser`/`sqlPassword` it must be the account that encrypted the password (see [SQL Server login](#sql-server-login)).
 - **SQL Server permissions**, depending on the enabled checks:
 
 | Permission | Needed by |
@@ -51,7 +51,9 @@ All settings live in one YAML file, by default `%ProgramData%\AptecoPSModules\Sy
 Checks with their own section only run when that section is set: `archiveLog`, `faststatsBuilds`, `orbitLogs`, `journeyHistory`, `deliveryMessages`, `deletionControl`, `stagingDeletions`, `indexMaintenance`, `unusedIndexes`, `diskSpace`, `logWatch`. All other checks always run, `sslCertificates` and `logRotation` only adjust their defaults.
 
 ```yaml
-sqlServer: localhost                  # SQL Server instance, Windows authentication
+sqlServer: localhost                  # SQL Server instance, Windows authentication of the task account
+sqlUser: systemmonitor                # optional SQL Server login instead, needs sqlPassword
+sqlPassword: ApSec2|Machine|...       # encrypted with Convert-PlaintextToSecure, see below
 database: WS_DB01                     # FastStats web service database, used by the *.sql checks
 notificationGroup: Ops                # PSNotify group informed about failed checks, empty = no notification
 logfile: D:\Monitor\systemmonitor.log  # empty = systemmonitor.log next to the settings file
@@ -114,6 +116,22 @@ logWatch:
   files:                              # WriteLog logfiles to watch, wildcards allowed
     - C:\Apteco\Scripts\*\*.log
 ```
+
+### SQL Server login
+
+Without `sqlUser` all SQL checks use Windows authentication of the account running SystemMonitor. To use a SQL Server login instead, encrypt its password with [EncryptCredential](../EncryptCredential/) (installed with PSNotify) and put both into the settings:
+
+```powershell
+Read-Host -AsSecureString "SQL password" | ConvertFrom-SecureString -AsPlainText | Convert-PlaintextToSecure   # pwsh 7
+"secret" | Convert-PlaintextToSecure                                                                           # Windows PowerShell 5.1
+```
+
+```yaml
+sqlUser: systemmonitor
+sqlPassword: ApSec2|Machine|AQAAANCMnd8BFdERjHoAwE...
+```
+
+Encrypt it on the machine that runs the checks and as the account of the task: the encrypted string only works on this machine and needs the keyfile of the encrypting account (`%LOCALAPPDATA%\AptecoPSModules\key.aes`). When the password cannot be decrypted, the run stops before any check. The login needs the same SQL Server permissions as listed under [Requirements](#requirements).
 
 ## Files written
 

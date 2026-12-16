@@ -146,6 +146,24 @@ Describe "Invoke-SystemMonitor" {
         Get-Content (Join-Path (Split-Path $settings -Parent) "systemmonitor.log") -Raw | Should -Match "\[10_ok\] ok check ran against WS_DB01"
     }
 
+    It "Uses the SQL login with the decrypted sqlPassword, and Windows authentication again without sqlUser" {
+        Mock -ModuleName SystemMonitor Convert-SecureToPlaintext { "s3cret" } -ParameterFilter { $String -eq "ApSec2|Machine|abc" }
+        Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile (New-TestSettings -Extra "sqlUser: monitor`nsqlPassword: ApSec2|Machine|abc") | Out-Null
+        $credential = InModuleScope SystemMonitor { $Script:sqlCredential }
+        $credential.UserId | Should -Be "monitor"
+        [System.Net.NetworkCredential]::new("", $credential.Password).Password | Should -Be "s3cret"
+
+        Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile (New-TestSettings) | Out-Null
+        InModuleScope SystemMonitor { $Script:sqlCredential } | Should -BeNullOrEmpty
+    }
+
+    It "Stops before any check when sqlPassword cannot be decrypted" {
+        Mock -ModuleName SystemMonitor Convert-SecureToPlaintext { throw "wrong keyfile" }
+        { Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile (New-TestSettings -Extra "sqlUser: monitor`nsqlPassword: ApSec2|Machine|abc") -ErrorAction SilentlyContinue } |
+            Should -Throw "*cannot be decrypted*wrong keyfile*" -ErrorId "SqlPasswordInvalid,Invoke-SystemMonitor"
+        Should -Invoke -ModuleName SystemMonitor Invoke-SqlQuery -Times 0
+    }
+
 }
 
 Describe "Check 05_failed_delivery_job_sizes" {
