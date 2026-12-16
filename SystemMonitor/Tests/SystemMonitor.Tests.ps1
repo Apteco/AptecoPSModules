@@ -146,15 +146,22 @@ Describe "Invoke-SystemMonitor" {
         Get-Content (Join-Path (Split-Path $settings -Parent) "systemmonitor.log") -Raw | Should -Match "\[10_ok\] ok check ran against WS_DB01"
     }
 
-    It "Uses the SQL login with the decrypted sqlPassword, and Windows authentication again without sqlUser" {
+    It "Connects with the SQL login from ps1 checks and helpers, and with Windows authentication without sqlUser" {
         Mock -ModuleName SystemMonitor Convert-SecureToPlaintext { "s3cret" } -ParameterFilter { $String -eq "ApSec2|Machine|abc" }
-        Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile (New-TestSettings -Extra "sqlUser: monitor`nsqlPassword: ApSec2|Machine|abc") | Out-Null
-        $credential = InModuleScope SystemMonitor { $Script:sqlCredential }
-        $credential.UserId | Should -Be "monitor"
-        [System.Net.NetworkCredential]::new("", $credential.Password).Password | Should -Be "s3cret"
+        # A real check file: its own script scope is what hid the login from Invoke-SqlQuery in 0.0.3
+        $loginChecks = Join-Path $TestDrive "login_checks"
+        New-Item -Path "$loginChecks/Daily" -ItemType Directory -Force | Out-Null
+        Set-Content -Path "$loginChecks/Daily/10_login.ps1" -Value @'
+$c = New-SqlConnection -SqlServer "testserver" -Database "TestDB"
+$password = If ( $c.Credential ) { [System.Net.NetworkCredential]::new("", $c.Credential.Password).Password }
+throw "user=$( $c.Credential.UserId ) password=$( $password ) windows=$( $c.ConnectionString -match 'Integrated Security=True' )"
+'@
 
-        Invoke-SystemMonitor -Schedule Daily -ChecksPath $checks -SettingsFile (New-TestSettings) | Out-Null
-        InModuleScope SystemMonitor { $Script:sqlCredential } | Should -BeNullOrEmpty
+        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $loginChecks -SettingsFile (New-TestSettings -Extra "sqlUser: monitor`nsqlPassword: ApSec2|Machine|abc") -ErrorAction SilentlyContinue
+        $result.Error | Should -Be "user=monitor password=s3cret windows=False"
+
+        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $loginChecks -SettingsFile (New-TestSettings) -ErrorAction SilentlyContinue
+        $result.Error | Should -Be "user= password= windows=True"
     }
 
     It "Stops before any check when sqlPassword cannot be decrypted" {
@@ -257,7 +264,7 @@ Describe "Check 30_ssl_certificates" {
         Mock -ModuleName SystemMonitor Get-Item -ParameterFilter { $Path -eq "Cert:\LocalMachine\WebHosting\AB01" } {
             [PSCustomObject]@{ Subject = "CN=orbit.example"; NotAfter = [DateTime]::Now.AddDays(10) }
         }
-        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings) -ErrorAction SilentlyContinue
+        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings -Extra "sslCertificates:`n  warnDays: 30") -ErrorAction SilentlyContinue
         $result.Error | Should -Match "CN=orbit.example expires .* \(\d+ days left\)"
     }
 
@@ -265,7 +272,7 @@ Describe "Check 30_ssl_certificates" {
         Mock -ModuleName SystemMonitor Get-Item -ParameterFilter { $Path -like "Cert:*" } {
             [PSCustomObject]@{ Subject = "CN=orbit.example"; NotAfter = [DateTime]::Now.AddDays(200) }
         }
-        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings)
+        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings -Extra "sslCertificates:`n  warnDays: 30")
         $result.Success | Should -BeTrue
     }
 
@@ -278,14 +285,20 @@ Describe "Check 30_ssl_certificates" {
         Mock -ModuleName SystemMonitor Get-Item -ParameterFilter { $Path -like "Cert:*" } {
             [PSCustomObject]@{ Subject = "CN=orbit.example"; NotAfter = [DateTime]::Now.AddDays(10) }
         }
-        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings) -ErrorAction SilentlyContinue
+        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings -Extra "sslCertificates:`n  warnDays: 30") -ErrorAction SilentlyContinue
         $result.Error | Should -Match "^orbit\.example:443: CN=orbit.example expires"
     }
 
     It "Fails when the bound certificate is missing from the store" {
         Mock -ModuleName SystemMonitor Get-Item -ParameterFilter { $Path -like "Cert:*" } {}
-        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings) -ErrorAction SilentlyContinue
+        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings -Extra "sslCertificates:`n  warnDays: 30") -ErrorAction SilentlyContinue
         $result.Error | Should -Match "AB01 not found"
+    }
+
+    It "Does nothing without the sslCertificates section" {
+        $result = Invoke-SystemMonitor -Schedule Daily -ChecksPath $checksPath -SettingsFile (New-TestSettings)
+        $result.Success | Should -BeTrue
+        Should -Invoke -ModuleName SystemMonitor Get-ChildItem -Times 0 -ParameterFilter { "$Path" -like "*SslBindingInfo*" }
     }
 
 }

@@ -2,6 +2,11 @@
 # is missing or expires within sslCertificates.warnDays (default 30)
 # Reads the bindings from the registry, so it needs neither the WebAdministration module nor IIS itself
 
+If ( $null -eq $Settings.sslCertificates ) {
+    "No sslCertificates section in the settings, skipped"
+    return
+}
+
 $warnDays = 30
 If ( $null -ne $Settings.sslCertificates.warnDays ) {
     $warnDays = [int]$Settings.sslCertificates.warnDays
