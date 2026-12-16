@@ -91,7 +91,12 @@ Add-NotificationGroupTarget -Group "MyNewGroup" -Channel "MyNewChannel" -Target 
 
 ```PowerShell
 Send-GroupNotification -Name "MyNewGroup" -Message "Hello world"
+
+# Teams and email need a subject, too. Attachments are sent to the email targets, the others get the message without them
+Send-GroupNotification -Name "MyNewGroup" -Subject "Build finished" -Message "Hello world" -Attachment "C:\temp\build.log"
 ```
+
+All targets are tried, even when one of them fails. The failed ones are thrown as one error at the end.
 
 ## Notes
 
@@ -102,13 +107,20 @@ This module should be able to handle multiple chat_ids via a virtual group, mayb
 
 ## Pre-Requisites
 
-Good resource: https://learn.microsoft.com/en-us/azure/data-factory/how-to-send-notifications-to-teams?tabs=data-factory
+PSNotify sends to Teams through a webhook of the **Workflows** app, which can post into a channel or into a chat. The older `Incoming Webhook` connectors (`...webhook.office.com...`) were [retired by Microsoft in May 2026](https://devblogs.microsoft.com/microsoft365dev/retirement-of-office-365-connectors-within-microsoft-teams/).
 
-1. Create a new team
-1. Add a new connector to one of the channels named `Incoming Webhook`, give it a name like `IncomingNotifications` and create it finally.
-1. Then you a url like https://apteco365.webhook.office.com/webhookb2/71d1c7d7-xxxx-xxxx-xxxx-xxxxxxxxxxxx@131c9905-xxxx-xxxx-xxxx-xxxxxxxxxxxx/IncomingWebhook/cb6e6cxxxxxxxxxxxxxxxxxxxx/801883d2-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-1. With that url you are able to send a post and add this url to this module.
+1. Open the `Workflows` app in Teams and search for `webhook`
+1. Choose `Send webhook alerts to a chat` or `Send webhook alerts to a channel`. The variants "from specific people" and "from people in an org" need a sign-in, which PSNotify does not support
+1. Choose the chat or the team and channel, create the workflow and copy its webhook url
 
+More details: [Send messages in Teams using incoming webhooks](https://support.microsoft.com/en-us/teams/apps-service/create-incoming-webhooks-with-workflows-for-microsoft-teams)
+
+Good to know:
+
+- The workflow belongs to the user who created it. Add a co-owner, so it keeps working when that user leaves
+- The url contains the key to post messages, so treat it like a password. PSNotify stores it encrypted
+- `Workflows` only confirms that it received the message. When nothing shows up in Teams, look into the run history of the workflow
+- Files cannot be attached, and texts over 10,000 characters are shortened, because Teams refuses messages over 28 KB
 
 ## Add channel to PSNotify
 
@@ -116,7 +128,9 @@ Add the channel now to this module
 
 ```PowerShell
 Import-Module PSNotify
-Add-TeamsChannel -Name "MyNewTeamsChannel" -Webhook "https://apteco365.webhook.office.com/webhookb2/71d1c7d7-xxxx-xxxx-xxxx-xxxxxxxxxxxx@131c9905-xxxx-xxxx-xxxx-xxxxxxxxxxxx/IncomingWebhook/cb6e6cxxxxxxxxxxxxxxxxxxxx/801883d2-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+Add-TeamsChannel -Name "MyNewTeamsChannel" -Webhook "https://...the url copied from the workflow..."
+
+# To replace the url of an older connector: Remove-TeamsChannel, Add-TeamsChannel and Add-NotificationGroupTarget again
 
 Send-TeamsNotification -Name "MyNewTeamsChannel" -Title "Great title!" -Text "Hello World"
 ```

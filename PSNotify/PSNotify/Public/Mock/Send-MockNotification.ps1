@@ -12,6 +12,9 @@ function Send-MockNotification {
         ,[Parameter(Mandatory=$true)]
          [String]$Text
 
+        ,[Parameter(Mandatory=$false)]
+         [String[]]$Attachment = @()                  # Only the paths are written to the file
+
     )
 
     process {
@@ -22,6 +25,7 @@ function Send-MockNotification {
             "name" = $Name
             "title" = $Title
             "text" = $Text
+            "attachment" = $Attachment
             "timestamp" = [datetime]::Now.ToString("yyyy-MM-dd HH:mm:ss.fff")
         }
 
