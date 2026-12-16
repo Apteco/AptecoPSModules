@@ -42,6 +42,8 @@ function Invoke-SystemMonitor {
 #>
 
     [CmdletBinding(DefaultParameterSetName="Schedule")]
+    # sqlPassword is decrypted by EncryptCredential, which only returns plain text; it is turned into a SecureString right away for SqlCredential
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '')]
     param(
          [Parameter(Mandatory=$true, ParameterSetName="Schedule")]
          [Parameter(Mandatory=$false, ParameterSetName="Check")]
