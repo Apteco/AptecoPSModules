@@ -1,7 +1,6 @@
 function Invoke-SqlQuery {
 
-    # Runs a query with Windows authentication, or the SQL login of the settings ($Script:sqlCredential),
-    # and returns the rows of its first result set
+    # Runs a query with Windows authentication, or the SQL login of the settings, and returns the rows of its first result set
     # Also available to the *.ps1 checks, as they run inside this module
 
     [CmdletBinding()]
@@ -13,18 +12,7 @@ function Invoke-SqlQuery {
         ,[Parameter(Mandatory=$false)][String]$LogPrefix = $Database
     )
 
-    $builder = [System.Data.SqlClient.SqlConnectionStringBuilder]::new()
-    $builder["Data Source"] = $SqlServer
-    $builder["Initial Catalog"] = $Database
-    $builder["Application Name"] = "SystemMonitor"
-
-    If ( $null -eq $Script:sqlCredential ) {
-        $builder["Integrated Security"] = $true
-        $connection = [System.Data.SqlClient.SqlConnection]::new($builder.ConnectionString)
-    } else {
-        # The password stays a SecureString, it never shows up in the connection string
-        $connection = [System.Data.SqlClient.SqlConnection]::new($builder.ConnectionString, $Script:sqlCredential)
-    }
+    $connection = New-SqlConnection -SqlServer $SqlServer -Database $Database
 
     # PRINT/RAISERROR ... WITH NOWAIT progress lands in the log while the script is still running
     # The handler is invoked synchronously on this thread, so it sees $LogPrefix without a closure

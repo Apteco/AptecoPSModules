@@ -1,6 +1,6 @@
 @{
 RootModule = 'SystemMonitor.psm1'
-ModuleVersion = '0.0.3'
+ModuleVersion = '0.0.4'
 GUID = 'b718ca23-dcac-4df1-811b-f52dfe9f2fea'
 Author = 'florian.von.bracht@apteco.de'
 CompanyName = 'Apteco GmbH'
@@ -33,6 +33,8 @@ PrivateData = @{
         ProjectUri = 'https://github.com/Apteco/AptecoPSModules/tree/main/SystemMonitor'
         IconUri = 'https://www.apteco.de/sites/default/files/favicon_3.ico'
         ReleaseNotes = '
+0.0.4 Fix: PowerShell checks ignored sqlUser/sqlPassword and used Windows authentication;
+      the certificate check only runs when the sslCertificates section is set
 0.0.3 sqlUser/sqlPassword (EncryptCredential) for a SQL Server login instead of Windows authentication
 0.0.2 New-SystemMonitorSettings creates settings.yaml in the current folder; without logfile in the
       settings, log and csv files go next to the settings file instead of %ProgramData%\AptecoPSModules\SystemMonitor

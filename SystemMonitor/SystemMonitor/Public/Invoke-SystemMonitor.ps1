@@ -81,8 +81,8 @@ function Invoke-SystemMonitor {
     [void](New-Item -Path (Split-Path -Path $logfile -Parent) -ItemType Directory -Force)
     Set-Logfile -Path $logfile
 
-    # Used by Invoke-SqlQuery; reset on every run, the module scope outlives a run in the same session
-    $Script:sqlCredential = $null
+    # Used by New-SqlConnection
+    $sqlCredential = $null
     If ( -not [String]::IsNullOrEmpty($Settings.sqlUser) ) {
         try {
             $password = ConvertTo-SecureString -String (Convert-SecureToPlaintext -String $Settings.sqlPassword -ErrorAction Stop) -AsPlainText -Force
@@ -92,7 +92,7 @@ function Invoke-SystemMonitor {
                 "SqlPasswordInvalid", [System.Management.Automation.ErrorCategory]::InvalidData, $SettingsFile))
         }
         $password.MakeReadOnly()
-        $Script:sqlCredential = [System.Data.SqlClient.SqlCredential]::new($Settings.sqlUser, $password)
+        $sqlCredential = [System.Data.SqlClient.SqlCredential]::new($Settings.sqlUser, $password)
     }
 
     # All csv files of the checks go here

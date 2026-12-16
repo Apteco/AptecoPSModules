@@ -31,7 +31,8 @@ faststatsBuilds:
     maxLoadAgeDays: 1
     retentionDays: 30
 
-# Daily: fails when a certificate bound to IIS/HTTP.sys expires within warnDays
+# Daily: fails when a certificate bound to IIS/HTTP.sys is missing or expires within warnDays
+# Remove it on servers without their own certificate, e.g. behind a load balancer
 sslCertificates:
   warnDays: 30
 
