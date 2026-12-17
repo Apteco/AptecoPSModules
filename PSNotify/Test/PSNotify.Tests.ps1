@@ -1,4 +1,4 @@
-BeforeAll {
+﻿BeforeAll {
 
     # Redirect the module's persistent store to an isolated temp folder, so tests
     # don't read or write the real local PSNotify store on the machine running them.
@@ -151,6 +151,109 @@ Describe 'Teams channel' {
         $card.attachments[0].content.'$schema' | Should -Be "http://adaptivecards.io/schemas/adaptive-card.json"
         $card.attachments[0].content.body[0].text | Should -Be "Title"
         $card.attachments[0].content.body[1].text | Should -BeLike "f$( $umlaut )r`n`nline 2 xxx*(shortened)"
+
+    }
+
+}
+
+Describe 'Removing' {
+
+    It 'Keeps lists as lists, so adding still works after removing' {
+
+        InModuleScope PSNotify {
+            $Script:store.channels = @()
+            Add-Channel -Type "Mock" -Name "one" -Definition ([PSCustomObject]@{})
+            Add-Channel -Type "Mock" -Name "two" -Definition ([PSCustomObject]@{})
+            Remove-Channel -Name "two"
+            Add-Target -Name "one" -TargetName "a" -Definition ([PSCustomObject]@{}) | Out-Null
+            Add-Target -Name "one" -TargetName "b" -Definition ([PSCustomObject]@{}) | Out-Null
+            Remove-Target -Name "one" -TargetName "b" | Out-Null
+            Get-Store
+        }
+
+        { Add-MockChannel -Name "three" -Folder (Join-Path $script:testStoreDir "three") } | Should -Not -Throw
+        { InModuleScope PSNotify { Add-Target -Name "one" -TargetName "c" -Definition ([PSCustomObject]@{}) } } | Should -Not -Throw
+
+    }
+
+    It 'Compares names literally and only removes the right type' {
+
+        Add-MockChannel -Name "[CRM] x" -Folder (Join-Path $script:testStoreDir "crm")
+        (Get-MockChannel -Name "[CRM] x").Name | Should -Be "[CRM] x"
+        { Remove-MockChannel -Name "*" } | Should -Throw "*not found*"
+        { Remove-EmailChannel -Name "[CRM] x" } | Should -Throw "*not found*"
+        Remove-MockChannel -Name "[CRM] x"
+        { Get-MockChannel -Name "[CRM] x" } | Should -Throw "*not found*"
+
+    }
+
+}
+
+Describe 'Groups without receivers' {
+
+    It 'Throws instead of doing nothing' {
+
+        Add-NotificationGroup -Name "PesterEmpty"
+        { Send-GroupNotification -Name "PesterEmpty" -Message "x" } | Should -Throw "*no targets*"
+        { Add-NotificationGroupTarget -Group "Typo" -Channel "PesterEmpty" -Target "x" } | Should -Throw "*does not exist*"
+        Remove-NotificationGroup -Name "PesterEmpty"
+        Get-NotificationGroup -Name "PesterEmpty" | Should -BeNullOrEmpty
+
+    }
+
+}
+
+Describe 'Slack and Telegram' {
+
+    It 'Sends to the chosen Slack conversation and lists conversations' {
+
+        Add-SlackChannel -Name "PesterSlack" -Token "t"
+        # Out-GridView does not exist on the Linux runner, Mock needs a command to replace
+        If ( -not (Get-Command Out-GridView -ErrorAction SilentlyContinue) ) {
+            function global:Out-GridView { param([Parameter(ValueFromPipeline = $true)]$InputObject, [Switch]$PassThru) }
+        }
+        Mock -ModuleName PSNotify Out-GridView { [PSCustomObject]@{ "id" = "C123" } }
+        Mock -ModuleName PSNotify Invoke-RestMethod { [PSCustomObject]@{ "ok" = $true; "channels" = @( [PSCustomObject]@{ "id" = "C123" } ) } }
+
+        Add-SlackTarget -Name "PesterSlack" -TargetName "general"
+        Send-SlackNotification -Name "PesterSlack" -Target "general" -Text "hi"
+
+        (Get-SlackConversation -Name "PesterSlack").id | Should -Be "C123"
+        Should -Invoke -ModuleName PSNotify Invoke-RestMethod -ParameterFilter { $Uri -like "*chat.postMessage" -and ($Body | ConvertFrom-Json).channel -eq "C123" }
+        Remove-SlackChannel -Name "PesterSlack"
+
+    }
+
+    It 'Shortens long Telegram messages' {
+
+        Add-TelegramChannel -Name "PesterTelegram" -Token "t"
+        InModuleScope PSNotify { Add-Target -Name "PesterTelegram" -TargetName "me" -Definition ([PSCustomObject]@{ "ChatId" = 1 }) | Out-Null }
+        Mock -ModuleName PSNotify Invoke-RestMethod { [PSCustomObject]@{ "ok" = $true } }
+
+        Send-TelegramNotification -Name "PesterTelegram" -Target "me" -Text ("x" * 5000)
+
+        Should -Invoke -ModuleName PSNotify Invoke-RestMethod -ParameterFilter { ($Body | ConvertFrom-Json).text.Length -le 4096 }
+
+    }
+
+}
+
+Describe 'Store file' {
+
+    It 'Keeps 10 backups' {
+
+        1..15 | ForEach-Object { Add-NotificationGroup -Name "backup$_" }
+        @( Get-ChildItem -Path $script:testStoreDir -Filter "store.json.*" | Where-Object { $_.Name -ne "store.json" } ).Count | Should -Be 10
+
+    }
+
+    It 'Stops the import when the store is damaged, and leaves the file alone' {
+
+        $storeFile = Join-Path $script:testStoreDir "store.json"
+        Set-Content -Path $storeFile -Value "{ broken"
+
+        { Import-Module $PSScriptRoot/../"PSNotify" -Force -ErrorAction Stop } | Should -Throw "*Failed to load store*"
+        Get-Content -Path $storeFile | Should -Be "{ broken"
 
     }
 

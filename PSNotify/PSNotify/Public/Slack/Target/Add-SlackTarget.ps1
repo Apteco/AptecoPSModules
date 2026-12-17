@@ -1,4 +1,4 @@
-﻿function Add-SlackTarget {
+function Add-SlackTarget {
 
     [CmdletBinding()]
     param (
@@ -13,19 +13,16 @@
 
     process {
 
-        # Get updates
-        $conversations = Get-SlackConversations -Name $Name
-
-        # Choose the right update for the chat
-        $channel = $conversations | Out-GridView -PassThru
+        # Choose the slack channel to post into
+        $conversation = Get-SlackConversations -Name $Name | Out-GridView -PassThru | Select-Object -First 1
+        If ( $null -eq $conversation ) {
+            throw "No Slack conversation chosen"
+        }
 
         # Build the target object
         Add-Target -Name $Name -TargetName $TargetName -Definition ([PSCustomObject]@{
-            "ChatId" = $channel.id
+            "ConversationChannel" = $conversation.id
         })
-
-        # Get the channel to extend it
-        #$channel = Get-TelegramChannel -Name $Name
 
     }
 

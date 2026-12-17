@@ -20,6 +20,8 @@ Import-Module PSNotify -Verbose
 
 This will install the module. After installation there will be an automatic "store" file created in the current user account. Then you can add different channels to that module.
 
+Every change keeps a backup of the store file, the newest 10 are kept. If the store cannot be read, the import fails and names the file, so you can restore a backup.
+
 By default the store (channels/groups/settings) and any downloaded libs (e.g. MailKit) are kept under `%LOCALAPPDATA%\AptecoPSModules\PSNotify`. If you want to redirect that, e.g. to run isolated instances side by side or for tests, set `$env:PSNOTIFY_HOME` to a different folder **before** importing the module:
 
 ```PowerShell
@@ -79,11 +81,13 @@ Add-NotificationGroupTarget -Group "MyNewGroup" -Channel "MyNewChannel" -Target 
 ```PowerShell
 Send-GroupNotification -Name "MyNewGroup" -Message "Hello world"
 
-# Teams and email need a subject, too. Attachments are sent to the email targets, the others get the message without them
+# Teams and email show a subject. Attachments are sent to the email targets, the others get the message without them
 Send-GroupNotification -Name "MyNewGroup" -Subject "Build finished" -Message "Hello world" -Attachment "C:\temp\build.log"
 ```
 
-All targets are tried, even when one of them fails. The failed ones are thrown as one error at the end.
+All targets are tried, even when one of them fails. The failed ones are thrown as one error at the end. A group without targets is an error, too. Without `-Subject` the group name is used.
+
+To delete a group, use `Remove-NotificationGroup -Name "MyNewGroup"`
 
 ## Notes
 

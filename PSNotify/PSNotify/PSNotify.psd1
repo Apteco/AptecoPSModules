@@ -5,7 +5,7 @@
 RootModule = 'PSNotify.psm1'
 
 # Die Versionsnummer dieses Moduls
-ModuleVersion = '0.3.1'
+ModuleVersion = '0.4.0'
 
 # Unterstützte PSEditions
 # CompatiblePSEditions = @()
@@ -54,7 +54,6 @@ PowerShellVersion = '5.1'
 # Die Module, die vor dem Importieren dieses Moduls in die globale Umgebung geladen werden müssen
 RequiredModules = @(
     'EncryptCredential'
-    'ExtendFunction'
     @{ ModuleName = 'ImportDependency'; ModuleVersion = '0.4.12' }   # needed by InstallDependency in Install-MailKit
 )
 
@@ -126,6 +125,7 @@ FunctionsToExport = @(
     # Group
     'Add-NotificationGroup'
     'Add-NotificationGroupTarget'
+    'Remove-NotificationGroup'
     'Get-NotificationGroup'
     'Send-GroupNotification'
 
@@ -180,6 +180,16 @@ PrivateData = @{
 
         # 'ReleaseNotes' des Moduls
         ReleaseNotes = '
+0.4.0 Fix: Slack did not work at all (channel list, saved target, Remove-SlackChannel). Add Slack targets again
+      Fix: removing a channel, target or group could break the next add
+      Adding to an unknown group or target, and sending to a group without targets, are errors now
+      A store file that cannot be read now stops the import instead of being replaced by an empty one
+      Only the newest 10 backups of the store are kept
+      Channel names are compared literally, Remove-<Type>Channel only removes channels of that type
+      Added Remove-NotificationGroup
+      Long Telegram messages are shortened, a group send without subject uses the group name
+      Email errors show the server and the reason, web requests time out after 60 seconds
+      Removed the dependency on ExtendFunction and the unused additionalHeaders setting
 0.3.1 Fix: Install-MailKit needed the old Install-Dependencies script, it now uses the InstallDependency module
       and installs version 0.4.0 or newer for the current user when missing
       Fix: adding or removing a channel, target or group no longer prints the whole store (new channels showed up twice)

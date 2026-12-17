@@ -46,7 +46,6 @@
         # Get the right target for this channel
         $channel = Get-Channel -Name $Name
         $channelTarget = $channel.Targets | where-object { $_.TargetName -eq $Target }
-        #$Script:debug = $target
 
         # Load mailkit lib
         If ( ( Confirm-MailKitLoaded ) -eq $true ) {
@@ -61,7 +60,7 @@
             $smtpClient = [MailKit.Net.Smtp.SmtpClient]::new()
             $smtpClient.Connect($channel.Definition.host, $channel.Definition.port, $channel.Definition.ssl) # $SMTP.Connect('smtp.gmail.com', 587, $False)
         } catch {
-            throw "Connection to host '$( $Host )' failed!"
+            throw "Connection to host '$( $channel.Definition.host )' failed: $( $_.Exception.Message )"
         }
 
         # Try to authenticate
@@ -69,7 +68,7 @@
             Write-Verbose "Authentication to mailserver"
             $smtpClient.Authenticate($channel.Definition.username, ( Convert-SecureToPlaintext -String $channel.Definition.password)) # $SMTP.Authenticate('myemail1@gmail.com', 'appspecificpassword' )
         } catch {
-            throw "Authentication to host '$( $Host )' failed!"
+            throw "Authentication to host '$( $channel.Definition.host )' failed: $( $_.Exception.Message )"
         }
 
         # Create the mail

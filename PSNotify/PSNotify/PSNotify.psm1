@@ -55,7 +55,6 @@ New-Variable -Name timestamp -Value $null -Scope Script -Force      # Start time
 New-Variable -Name moduleRoot -Value $null -Scope Script -Force     # Current location root of this module
 New-Variable -Name defaultStorefile -Value $null -Scope Script -Force  # Default path for all settings
 New-Variable -Name store -Value $null -Scope Script -Force        # Default json storage template
-New-Variable -Name Debug -Value $null -Scope Script -Force        # debug variable to test things on
 New-Variable -Name localLibFolder -Value $null -Scope Script -Force        # app folder for settings of this module
 New-Variable -Name libFolderLoadedIndicator -Value $null -Scope Script -Force        # app folder for settings of this module
 
@@ -69,7 +68,6 @@ $Script:libFolderLoadedIndicator = $false
 $Script:store = [PSCustomObject]@{
     "lastChange" = [datetime]::Now.ToString("yyyyMMddHHmmss")
     "channels" = [Array]@()
-    "additionalHeaders" = [PSCustomObject]@{}
     "groups" = [Array]@()
 }
 
@@ -106,9 +104,6 @@ If ( (Test-Path -Path $localLibFolder -IsValid) -eq $true ) {
     }
 }
 
-# Setting it to null for now
-#$Script:keyfile = $null
-
 # If the file exists, read it, otherwise create it
 If ( (Test-Path -Path $defaultStorefile) -eq $true ) {
     Get-Store
@@ -119,11 +114,6 @@ If ( (Test-Path -Path $defaultStorefile) -eq $true ) {
 # Some verbose information
 $resolvedStorefile = Resolve-Path -Path $defaultStorefile
 Write-Verbose -Message "Default path for keyfile:$( $resolvedStorefile.Path )"
-
-
-#-----------------------------------------------
-# HANDLE STORE
-#-----------------------------------------------
 
 
 #-----------------------------------------------
@@ -153,10 +143,3 @@ $aliasDef.GetEnumerator() | ForEach-Object {
 }
 
 Export-ModuleMember -Function $Public.Basename -Alias $aliasDef.GetEnumerator().Name
-
-
-#-----------------------------------------------
-# SET SOME VARIABLES ONLY VISIBLE TO MODULE AND FUNCTIONS
-#-----------------------------------------------
-
-# ...

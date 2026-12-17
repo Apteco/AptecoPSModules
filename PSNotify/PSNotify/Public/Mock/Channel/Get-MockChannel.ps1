@@ -1,43 +1,18 @@
 function Get-MockChannel {
 
-    [CmdletBinding(DefaultParameterSetName = 'Collection')]
+    [CmdletBinding()]
     param (
-
-        [Parameter(Mandatory=$true, ParameterSetName = 'Single')]
+        [Parameter(Mandatory=$false)]
         [String]$Name
-
     )
 
     process {
 
-        switch ($PSCmdlet.ParameterSetName) {
-
-            'Single' {
-
-                # Check if the channel exists
-                $channel = $null
-                Get-Channel -Name $Name | Where-Object { $_.Type -eq "Mock" } | ForEach-Object {
-                    $channel = $_
-                }
-
-                If ( $null -eq $channel ) {
-                    throw "Channel $( $Name ) not found!"
-                }
-
-                break
-            }
-
-            'Collection' {
-
-                $channel = @( Get-NotificationChannels -Type "Mock" )
-
-                break
-            }
-
+        If ( $PSBoundParameters.ContainsKey("Name") ) {
+            Get-Channel -Name $Name -Type "Mock"
+        } else {
+            @( Get-NotificationChannel -Type "Mock" )
         }
-
-        #return
-        $channel
 
     }
 

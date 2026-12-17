@@ -1,16 +1,14 @@
-﻿function Remove-TelegramChannel {
+function Remove-SlackChannel {
 
     [CmdletBinding()]
     param (
-
          [Parameter(Mandatory = $true)]
          [String]$Name        # Give the channel a name, this is the "identifier for this channel"
-
     )
 
     process {
 
-        Remove-Channel -Name $Name
+        Remove-Channel -Name $Name -Type "Slack"
 
     }
 

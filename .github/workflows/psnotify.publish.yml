@@ -32,7 +32,6 @@ jobs:
           Set-PSRepository PSGallery -InstallationPolicy Trusted
           Install-Module PSScriptAnalyzer  -Force -Scope CurrentUser
           Install-Module EncryptCredential -Force -Scope CurrentUser
-          Install-Module ExtendFunction    -Force -Scope CurrentUser
           Install-Module ImportDependency  -Force -Scope CurrentUser
 
       - name: Analyse — errors (blocking)
@@ -99,10 +98,34 @@ jobs:
           }
           "version=$local" >> $env:GITHUB_OUTPUT
 
-  # ── 3. Publish ─────────────────────────────────────────────────────────────
+  # ── 3. Tests ───────────────────────────────────────────────────────────────
+  test:
+    name: Pester tests
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Run tests (pwsh)
+        shell: pwsh
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module EncryptCredential, ImportDependency -Force -Scope CurrentUser
+          $result = Invoke-Pester -Path PSNotify/Test/ -ExcludeTagFilter Network -Output Detailed -PassThru
+          if ($result.Result -ne 'Passed') { exit 1 }
+
+      - name: Run tests (Windows PowerShell)
+        shell: powershell
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module EncryptCredential, ImportDependency -Force -Scope CurrentUser
+          $result = Invoke-Pester -Path PSNotify/Test/ -ExcludeTagFilter Network -Output Detailed -PassThru
+          if ($result.Result -ne 'Passed') { exit 1 }
+
+  # ── 4. Publish ─────────────────────────────────────────────────────────────
   publish:
     name: Publish to PSGallery
-    needs: [ lint, version-check ]
+    needs: [ lint, version-check, test ]
     if: needs.version-check.outputs.should_publish == 'true'
     runs-on: windows-latest
 
@@ -115,7 +138,6 @@ jobs:
           Set-PSRepository PSGallery -InstallationPolicy Trusted
           Install-Module PSScriptAnalyzer  -Force -Scope CurrentUser
           Install-Module EncryptCredential -Force -Scope CurrentUser
-          Install-Module ExtendFunction    -Force -Scope CurrentUser
           Install-Module ImportDependency  -Force -Scope CurrentUser
 
       - name: Fix trailing whitespace
