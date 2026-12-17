@@ -5,7 +5,7 @@
 RootModule = 'PSNotify.psm1'
 
 # Die Versionsnummer dieses Moduls
-ModuleVersion = '0.3.0'
+ModuleVersion = '0.3.1'
 
 # Unterstützte PSEditions
 # CompatiblePSEditions = @()
@@ -55,9 +55,7 @@ PowerShellVersion = '5.1'
 RequiredModules = @(
     'EncryptCredential'
     'ExtendFunction'
-    #'Install-Dependencies'
-    #'Import-Dependencies'
-    'ImportDependency'
+    @{ ModuleName = 'ImportDependency'; ModuleVersion = '0.4.12' }   # needed by InstallDependency in Install-MailKit
 )
 
 # Die Assemblys, die vor dem Importieren dieses Moduls geladen werden müssen
@@ -65,8 +63,6 @@ RequiredModules = @(
 
 # Die Skriptdateien (PS1-Dateien), die vor dem Importieren dieses Moduls in der Umgebung des Aufrufers ausgeführt werden.
 ScriptsToProcess = @(
-    #'Install-Dependencies'
-    #'Import-Dependencies'
 )
 
 # Die Typdateien (.ps1xml), die beim Importieren dieses Moduls geladen werden sollen
@@ -184,6 +180,9 @@ PrivateData = @{
 
         # 'ReleaseNotes' des Moduls
         ReleaseNotes = '
+0.3.1 Fix: Install-MailKit needed the old Install-Dependencies script, it now uses the InstallDependency module
+      and installs version 0.4.0 or newer for the current user when missing
+      Fix: adding or removing a channel, target or group no longer prints the whole store (new channels showed up twice)
 0.3.0 Fix: Send-GroupNotification failed for every email target since 0.2.0 (wrong function name)
       Send-GroupNotification -Attachment sends files to the email targets of a group
       Send-GroupNotification informs all targets, even when one of them fails, and throws the failures at the end

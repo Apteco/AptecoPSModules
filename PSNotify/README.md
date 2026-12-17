@@ -11,10 +11,8 @@ Set-ExecutionPolicy -ExecutionPolicy Bypass -Scope CurrentUser
 # or
 Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
 
-# Then install this module and other dependencies
-install-script install-dependencies
-install-module writelog, ImportDependency
-Install-Dependencies -module PSNotify
+# Then install this module, it brings its dependencies with it
+Install-Module PSNotify
 
 # Then you can import the module and it will tell you the path for your channel store, when using -verbose flag
 Import-Module PSNotify -Verbose
@@ -27,17 +25,6 @@ By default the store (channels/groups/settings) and any downloaded libs (e.g. Ma
 ```PowerShell
 $env:PSNOTIFY_HOME = "C:\temp\PSNotifyInstance2"
 Import-Module PSNotify -Verbose
-```
-
-When you have problems with the installation, please add the script folder in your session first. This can be done via
-
-```PowerShell
-$scriptPath = @( [System.Environment]::GetEnvironmentVariable("Path") -split ";" ) + @(
-    "$( [System.Environment]::GetEnvironmentVariable("ProgramFiles") )\WindowsPowerShell\Scripts"
-    "$( [System.Environment]::GetEnvironmentVariable("ProgramFiles(x86)") )\WindowsPowerShell\Scripts"
-    "$( [System.Environment]::GetEnvironmentVariable("USERPROFILE") )\Documents\WindowsPowerShell\Scripts"
-)
-$Env:Path = ( $scriptPath | Sort-Object -unique ) -join ";"
 ```
 
 A "channel" is something like `Teams|Slack|Email|Telegram|Webhook|Mock`. A target specifies a defined #channel in slack or a chat in telegram. A group is a combination of different targets
@@ -180,7 +167,7 @@ To make this happen, we need `MailKitLite` and `MimeKitLite` first. You can inst
 Install-MailKit -Verbose
 ```
 
-This will automatically install it into `%LOCALAPPDATA%\AptecoPSModules\PSNotify\lib`. As this loads also all dependencies, this can be something around 80MB. When you are sure you only need MailKit and MimeKit, then you can manually delete all other packages in that folder. This can also improve performance.
+This installs the [InstallDependency](../InstallDependency/) module (0.4.0 or newer) for the current user if it is missing and then puts the packages into `%LOCALAPPDATA%\AptecoPSModules\PSNotify\lib`. A log of the installation, `dependencies_install.log`, is written into the current folder. As this loads also all dependencies, this can be something around 80MB. When you are sure you only need MailKit and MimeKit, then you can manually delete all other packages in that folder. This can also improve performance.
 
 CAUTION: MimeKitLite currently only loads properly with `pwsh` (PowerShell Core). If some messages invole email, you should only use that from `pwsh` and as long as it is installed, you can also start it from WindowsPowerShell 5.1 Desktop like this one liner:
 

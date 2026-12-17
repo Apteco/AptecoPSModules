@@ -42,9 +42,6 @@ Function Set-Store {
 
         }
 
-        # Return
-        $script:store
-
     }
 
 
