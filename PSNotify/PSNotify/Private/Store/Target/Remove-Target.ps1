@@ -1,4 +1,4 @@
-﻿function Remove-Target {
+function Remove-Target {
 
     [CmdletBinding()]
     param (
@@ -15,10 +15,8 @@
 
         $channel = Get-Channel -Name $Name
 
-        $channel.targets = $channel.targets | Where-Object { $_.TargetName -ne $TargetName }
+        $channel.Targets = @( $channel.Targets | Where-Object { $_.TargetName -ne $TargetName } )
 
-        # Exclude the channel
-        #$script:store.channels = $script:store.channels | Where-Object { $_.Name -ne $channel.Name }
         Update-Channel -Name $Name -NewChannel $channel
 
     }

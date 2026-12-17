@@ -1,18 +1,16 @@
-﻿
-
 function Send-SlackNotification {
 
     [CmdletBinding()]
     param (
 
          [Parameter(Mandatory=$true)]
-         [String]$Name                                # The telegram channel to use
+         [String]$Name                                # The slack channel to use
 
         ,[Parameter(Mandatory=$true)]
-         [String]$Target                                # The telegram channel to use
+         [String]$Target                              # The slack target to use
 
         ,[Parameter(Mandatory=$true)]
-         [String]$Text                                # The telegram channel to use
+         [String]$Text                                # The text to send
 
     )
 
@@ -20,21 +18,17 @@ function Send-SlackNotification {
 
         # Get the right target for this channel
         $channel = Get-Channel -Name $Name
-        $channelTarget = $channel.Targets | where-object { $_.TargetName -eq $Target }
-        #$Script:debug = $target
-
-        #Write-Verbose -Message ( ConvertTo-Json -Depth 99 -InputObject $target -compress) -Verbose
+        $channelTarget = $channel.Targets | Where-Object { $_.TargetName -eq $Target }
 
         # Build the body
         $body = [PSCustomObject]@{
-            "channel" = $channelTarget.Definition.ConversationChannel       # replace this from channel
+            "channel" = $channelTarget.Definition.ConversationChannel
             "text" = $Text
         }
 
         # Send the message
-        Invoke-Slack -Name $Name -Path "chat.postMessage" -Method "POST" -Body $body
+        Invoke-Slack -Name $Name -Path "chat.postMessage" -Body $body
 
     }
 
 }
-

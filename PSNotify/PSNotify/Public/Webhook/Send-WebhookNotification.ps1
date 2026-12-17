@@ -26,7 +26,7 @@ function Send-WebhookNotification {
             }
         }
 
-        Invoke-Webhook -Name $Name -Method "POST" -Body $Body
+        Invoke-Webhook -Name $Name -Body $Body
 
     }
 

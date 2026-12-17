@@ -5,9 +5,6 @@ function Install-MailKit {
 
     )
 
-    begin {
-
-    }
 
     process {
 
@@ -27,7 +24,4 @@ function Install-MailKit {
 
     }
 
-    end {
-
-    }
 }

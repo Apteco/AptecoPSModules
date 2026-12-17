@@ -1,40 +1,33 @@
-
 Function Get-Store {
     [CmdletBinding()]
-    param(
-        #[Parameter(Mandatory=$true)][String]$Path
-    )
+    param()
 
     Process {
 
+        $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Script:defaultStorefile)
+
+        # A store that cannot be read must never be treated as an empty one, the next save would overwrite it
         try {
-
-            # Resolve path first
-            $absolutePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Script:defaultStorefile)
-
-            If ( ( Test-Path -Path $absolutePath -IsValid ) -eq $true ) {
-
-                # Assign inside the try so a parse/IO failure cannot set $Script:store to $null
-                $Script:store = Get-Content -Path $absolutePath -encoding utf8 -Raw | ConvertFrom-Json #-Depth 99
-
-                # ConvertFrom-Json has no notion of the ChannelType enum, so each channel's
-                # Type comes back as a plain number. Restore it to the enum here, once, so
-                # every other function can keep comparing/formatting it as ChannelType.
-                $Script:store.channels | ForEach-Object { $_.Type = [ChannelType]$_.Type }
-
-            } else {
-
-                Write-Error -Message "The path '$( $Script:defaultStorefile )' is invalid."
-
+            $store = Get-Content -LiteralPath $path -Encoding utf8 -Raw -ErrorAction Stop | ConvertFrom-Json
+            If ( $null -eq $store.PSObject.Properties["channels"] ) {
+                throw "The file has no 'channels' entry"
             }
-
         } catch {
-
-            Write-Error -Message "Failed to load store from '$( $Script:defaultStorefile )': $_"
-
+            throw "Failed to load store from '$( $path )', restore one of the backups next to it: $( $_.Exception.Message )"
         }
 
-    }
+        # Force lists: older versions saved a list with one entry as a single object
+        $store.channels = @( $store.channels | Where-Object { $null -ne $_ } )
+        $store | Add-Member -MemberType NoteProperty -Name "groups" -Value @( $store.groups | Where-Object { $null -ne $_ } ) -Force
 
+        $store.channels | ForEach-Object {
+            # ConvertFrom-Json has no notion of the ChannelType enum
+            $_.Type = [ChannelType]$_.Type
+            $_.Targets = @( $_.Targets | Where-Object { $null -ne $_ } )
+        }
+
+        $Script:store = $store
+
+    }
 
 }

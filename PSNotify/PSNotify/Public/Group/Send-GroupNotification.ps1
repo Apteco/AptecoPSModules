@@ -30,6 +30,15 @@
 
         $targets = Get-NotificationTargets | where-object { $_.MemberOf -contains $group.GroupId }
 
+        If ( @( $targets ).Count -eq 0 ) {
+            throw "Group '$( $Name )' has no targets, nothing was sent"
+        }
+
+        # Email and Teams need a subject
+        If ( [String]::IsNullOrEmpty($Subject) ) {
+            $Subject = $Name
+        }
+
         # Send a message to each target
         # Every channel type is expected to expose a "Send-<Type>Notification" function.
         # Which of the candidate arguments below actually get passed is derived from that

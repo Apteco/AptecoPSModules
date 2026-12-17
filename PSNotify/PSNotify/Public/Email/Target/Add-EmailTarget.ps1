@@ -14,9 +14,6 @@
          [string[]]$Receivers # Array of email addresses that should be targeted
     )
 
-    begin {
-
-    }
 
     process {
 
@@ -32,7 +29,4 @@
 
     }
 
-    end {
-
-    }
 }

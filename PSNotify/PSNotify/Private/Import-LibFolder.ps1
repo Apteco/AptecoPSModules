@@ -7,9 +7,6 @@ function Import-LibFolder {
 
     )
 
-    begin {
-
-    }
 
     process {
 
@@ -22,7 +19,4 @@ function Import-LibFolder {
 
     }
 
-    end {
-
-    }
 }

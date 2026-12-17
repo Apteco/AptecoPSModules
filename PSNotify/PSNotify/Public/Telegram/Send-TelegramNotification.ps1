@@ -24,15 +24,17 @@ function Send-TelegramNotification {
         # Get the right target for this channel
         $channel = Get-Channel -Name $Name
         $channelTarget = $channel.Targets | where-object { $_.TargetName -eq $Target }
-        #$Script:debug = $target
-
-        #Write-Verbose -Message ( ConvertTo-Json -Depth 99 -InputObject $target -compress) -Verbose
 
         # Handle the switch (otherwise will be passed with a "IsPresent" property")
         If ( $DisableNotification -eq $true ) {
             $disable = $true
         } else {
             $disable = $false
+        }
+
+        # Telegram refuses messages over 4096 characters
+        If ( $Text.Length -gt 4096 ) {
+            $Text = "$( $Text.Substring(0, 4000) )`n... (shortened)"
         }
 
         # Build the body

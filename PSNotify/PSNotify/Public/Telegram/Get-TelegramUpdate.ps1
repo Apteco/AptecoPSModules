@@ -44,7 +44,7 @@ function Get-TelegramUpdate {
             "timeout" = $Timeout
         }
 
-        $updates = Invoke-Telegram -Name $Name -Path "getUpdates" -Method "POST" -Body $body
+        $updates = Invoke-Telegram -Name $Name -Path "getUpdates" -Body $body -TimeoutSec ($Timeout + 60)
 
         # return
         $updates

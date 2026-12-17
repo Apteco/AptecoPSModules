@@ -1,48 +1,40 @@
 Function Set-Store {
     [CmdletBinding()]
-    param(
-        #[Parameter(Mandatory=$true)][String]$Path
-    )
+    param()
 
     Process {
 
+        $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Script:defaultStorefile)
+        $tempPath = "$( $path ).$( [guid]::NewGuid().ToString() ).tmp"
+
+        # Stamp the modification time right before writing
+        $Script:store.lastChange = [datetime]::Now.ToString("yyyyMMddHHmmss")
+
         try {
 
-            # Resolve path first
-            $absolutePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Script:defaultStorefile)
+            # Write next to the store and swap afterwards, so there is always a complete store file
+            ConvertTo-Json -InputObject $Script:store -Depth 99 | Set-Content -LiteralPath $tempPath -Encoding utf8 -ErrorAction Stop
 
-            If ( ( Test-Path -Path $absolutePath -IsValid ) -eq $true ) {
-
-                # TODO [x] Handle overwriting the file, currently it will be overwritten
-                If ( Test-Path -Path $absolutePath ) {
-                    $backupPath = "$( $absolutePath ).$( [Datetime]::Now.ToString("yyyyMMddHHmmssffff") )"
-                    Write-Verbose -message "Moving previous store file '$( $absolutePath )' to $( $backupPath )" #-Verbose
-                    Move-Item -Path $absolutePath -Destination $backupPath #-Verbose
-                }
-
-                # Stamp the modification time right before writing
-                $script:store.lastChange = [datetime]::Now.ToString("yyyyMMddHHmmss")
-
-                # Now save the store file
-                ConvertTo-Json -InputObject $script:store -Depth 99 | Set-Content -Path $absolutePath -Encoding utf8 # -Verbose
-
-                # Resolve the path now to an absolute path
-                $resolvedPath = Resolve-Path -Path $absolutePath
-
-
+            If ( Test-Path -LiteralPath $path ) {
+                $backupPath = "$( $path ).$( [Datetime]::Now.ToString("yyyyMMddHHmmssffff") )"
+                [System.IO.File]::Replace($tempPath, $path, $backupPath)
             } else {
-
-                Write-Error -Message "The path '$( $Script:defaultStorefile )' is invalid."
-
+                [System.IO.File]::Move($tempPath, $path)
             }
 
         } catch {
-
-            Write-Error -Message "The path '$( $Script:defaultStorefile )' is invalid."
-
+            Remove-Item -LiteralPath $tempPath -ErrorAction SilentlyContinue
+            throw "Failed to save store to '$( $path )': $( $_.Exception.Message )"
         }
 
-    }
+        # Keep the newest 10 backups, they contain old secrets
+        $backupPattern = "^$( [regex]::Escape((Split-Path -Path $path -Leaf)) )\.\d{18}$"
+        Get-ChildItem -LiteralPath (Split-Path -Path $path -Parent) -File |
+            Where-Object { $_.Name -match $backupPattern } |
+            Sort-Object -Property Name -Descending |
+            Select-Object -Skip 10 |
+            Remove-Item -ErrorAction SilentlyContinue
 
+    }
 
 }
