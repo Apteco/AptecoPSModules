@@ -5,7 +5,7 @@
 RootModule = 'PSNotify.psm1'
 
 # Die Versionsnummer dieses Moduls
-ModuleVersion = '0.4.0'
+ModuleVersion = '0.4.1'
 
 # Unterstützte PSEditions
 # CompatiblePSEditions = @()
@@ -180,6 +180,9 @@ PrivateData = @{
 
         # 'ReleaseNotes' des Moduls
         ReleaseNotes = '
+0.4.1 Get- functions for channels only show the definition (with the encrypted secrets) with -IncludeDefinition
+      DateAdded and DateModified are returned as dates
+      Adding or removing a target no longer prints the channel
 0.4.0 Fix: Slack did not work at all (channel list, saved target, Remove-SlackChannel). Add Slack targets again
       Fix: removing a channel, target or group could break the next add
       Adding to an unknown group or target, and sending to a group without targets, are errors now

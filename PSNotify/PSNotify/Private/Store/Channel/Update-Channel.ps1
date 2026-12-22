@@ -24,10 +24,6 @@ Function Update-Channel {
 
         # Now save that to the store
         Set-Store
-
-        # Return
-        Get-Channel -Name $NewChannel.Name
-
     }
 
 }

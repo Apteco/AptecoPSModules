@@ -11,7 +11,7 @@ function Invoke-Telegram {
 
     process {
 
-        $channel = Get-TelegramChannel -Name $Name
+        $channel = Get-Channel -Name $Name -Type "Telegram"
         $token = Convert-SecureToPlaintext -String $channel.Definition.token
 
         $answer = Invoke-NotificationRequest -Uri "https://api.telegram.org/bot$( $token )/$( $Path )" -Method $Method -Body $Body -TimeoutSec $TimeoutSec

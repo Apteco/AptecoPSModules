@@ -8,7 +8,7 @@ function Invoke-Webhook {
 
     process {
 
-        $channel = Get-WebhookChannel -Name $Name
+        $channel = Get-Channel -Name $Name -Type "Webhook"
         $url = Convert-SecureToPlaintext -String $channel.Definition.url
 
         Invoke-NotificationRequest -Uri $url -Body $Body -Raw

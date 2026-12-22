@@ -126,7 +126,7 @@ Add-TeamsChannel -Name "MyNewTeamsChannel" -Webhook "https://...the url copied f
 Send-TeamsNotification -Name "MyNewTeamsChannel" -Title "Great title!" -Text "Hello World"
 ```
 
-To show all channels, use the command `Get-NotificationChannels`
+To show all channels, use the command `Get-NotificationChannels`. The definition of a channel, which holds the encrypted secrets, is only shown with `-IncludeDefinition`.
 
 
 
