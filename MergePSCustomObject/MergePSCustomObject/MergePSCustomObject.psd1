@@ -12,7 +12,7 @@
 RootModule = 'MergePSCustomObject.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.2.1'
+ModuleVersion = '0.3.0'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -153,6 +153,17 @@ PrivateData = @{
 
         # ReleaseNotes of this module
         ReleaseNotes = '
+0.3.0 Breaking: -MergeArrays no longer sorts. It keeps the order of left and appends new items from right.
+      Duplicates are now found by .NET equality instead of Sort-Object -Unique: strings are case sensitive,
+      [int] 1 and [long] 1 (e.g. from ConvertFrom-Json) are different, and different hashtables/PSCustomObjects
+      are all kept (before they collapsed into one). A merged array stays an array for 0 or 1 items (before it
+      became $null or a single value). Arrays and ArrayLists can now be merged with each other, the result
+      follows the type of left
+      Fixed a crash when -Left has no properties
+      The result keeps the property order of left, properties added from right come last
+      -MergeHashtables now also merges [ordered] dictionaries and keeps their type
+      Documented that a filled nested value on the left is kept when right is empty/$null, and that values
+      that are not merged are shared with the input (no deep copy)
 0.2.1 Removed the hard RequiredModules dependency on MergeHashtable -- it is only needed for the
       -MergeHashtables recursion feature, so it is now a soft dependency checked lazily at call time
       instead, matching how MergeHashtable already treats its own dependency on this module. Neither

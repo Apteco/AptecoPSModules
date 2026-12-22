@@ -175,6 +175,81 @@ Describe 'Merge-Hashtable' {
 
         }
 
+        It 'Keeps the order of left and appends new items from right' {
+
+            $result = Merge-Hashtable -Left @{ "tags" = @("z","a") } -Right @{ "tags" = @("m","a") } -MergeArrays
+
+            $result["tags"] | Should -Be @("z","a","m")
+
+        }
+
+        It 'Stays an array for one item and for no items' {
+
+            $one = Merge-Hashtable -Left @{ "tags" = @("a") } -Right @{ "tags" = @("a") } -MergeArrays
+            $none = Merge-Hashtable -Left @{ "tags" = @() } -Right @{ "tags" = @() } -MergeArrays
+
+            ,$one["tags"] | Should -BeOfType [object[]]
+            $one["tags"].Count | Should -Be 1
+            ,$none["tags"] | Should -BeOfType [object[]]
+            $none["tags"].Count | Should -Be 0
+
+        }
+
+        It 'Keeps different hashtables and is case sensitive' {
+
+            $result = Merge-Hashtable -Left @{ "items" = @( @{ "n" = 1 }, "A" ) } -Right @{ "items" = @( @{ "n" = 2 }, "a" ) } -MergeArrays
+
+            $result["items"].Count | Should -Be 4
+
+        }
+
+        It 'Merges an array with an ArrayList and keeps the type of left' {
+
+            $result = Merge-Hashtable -Left @{ "tags" = [System.Collections.ArrayList]@("a") } -Right @{ "tags" = @("b") } -MergeArrays
+
+            ,$result["tags"] | Should -BeOfType [System.Collections.ArrayList]
+            @( $result["tags"] ) | Should -Be @("a","b")
+
+        }
+
+    }
+
+    Context 'Ordered dictionaries' {
+
+        It 'Keeps [ordered] and its key order, nested too' {
+
+            $left = [ordered]@{ "c" = 1; "a" = [ordered]@{ "y" = 1; "x" = 2 } }
+            $right = [ordered]@{ "a" = [ordered]@{ "w" = 3 }; "b" = 2 }
+
+            $result = Merge-Hashtable -Left $left -Right $right -MergeHashtables -AddKeysFromRight
+
+            $result | Should -BeOfType [System.Collections.Specialized.OrderedDictionary]
+            @( $result.Keys ) | Should -Be @("c","a","b")
+            $result["a"] | Should -BeOfType [System.Collections.Specialized.OrderedDictionary]
+            @( $result["a"].Keys ) | Should -Be @("y","x","w")
+
+        }
+
+        It 'Merges an [ordered] dictionary with a PSCustomObject via -MergePSCustomObjects (settings case)' {
+
+            $left = @{ "sub" = [ordered]@{ "a" = 1 } }
+            $right = @{ "sub" = [PSCustomObject]@{ "b" = 2 } }
+
+            $result = Merge-Hashtable -Left $left -Right $right -MergePSCustomObjects -MergeHashtables -AddKeysFromRight
+
+            $result["sub"].a | Should -Be 1
+            $result["sub"].b | Should -Be 2
+
+        }
+
+        It 'Works with an empty left hashtable' {
+
+            $result = Merge-Hashtable -Left @{} -Right @{ "b" = 2 } -AddKeysFromRight
+
+            $result["b"] | Should -Be 2
+
+        }
+
     }
 
     Context 'Deep combination of Hashtable and PSCustomObject nesting' {

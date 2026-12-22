@@ -8,7 +8,7 @@ function Invoke-Teams {
 
     process {
 
-        $channel = Get-TeamsChannel -Name $Name
+        $channel = Get-Channel -Name $Name -Type "Teams"
         $webhook = Convert-SecureToPlaintext -String $channel.Definition.webhook
 
         # Workflows answers with 202 Accepted: the message is queued, the run history of the workflow shows the rest

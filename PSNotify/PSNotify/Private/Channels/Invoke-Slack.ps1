@@ -10,7 +10,7 @@ function Invoke-Slack {
 
     process {
 
-        $channel = Get-SlackChannel -Name $Name
+        $channel = Get-Channel -Name $Name -Type "Slack"
         $headers = @{ "Authorization" = "Bearer $( Convert-SecureToPlaintext -String $channel.Definition.token )" }
 
         $answer = Invoke-NotificationRequest -Uri "https://slack.com/api/$( $Path )" -Method $Method -Headers $headers -Body $Body

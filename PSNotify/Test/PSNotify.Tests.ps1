@@ -53,7 +53,7 @@ Describe 'Webhook channel' {
 
     It 'Encrypts the url at rest' {
 
-        $channel = Get-WebhookChannel -Name "PesterWebhook"
+        $channel = Get-WebhookChannel -Name "PesterWebhook" -IncludeDefinition
         $channel.Definition.url | Should -Not -Be "https://postman-echo.com/post"
 
     }
@@ -233,6 +233,26 @@ Describe 'Slack and Telegram' {
         Send-TelegramNotification -Name "PesterTelegram" -Target "me" -Text ("x" * 5000)
 
         Should -Invoke -ModuleName PSNotify Invoke-RestMethod -ParameterFilter { ($Body | ConvertFrom-Json).text.Length -le 4096 }
+
+    }
+
+}
+
+Describe 'Channel output' {
+
+    It 'Hides the definition unless asked for, and shows real dates' {
+
+        # Adding must not print the channel with its secret either
+        Add-WebhookChannel -Name "PesterOutput" -Url "https://example.com/secret" | Should -BeNullOrEmpty
+
+        foreach ( $channel in @( (Get-WebhookChannel -Name "PesterOutput"), (Get-NotificationChannel -Name "PesterOutput"), (Get-WebhookChannel | Select-Object -First 1) ) ) {
+            $channel.PSObject.Properties.Name | Should -Not -Contain "Definition"
+            $channel.DateAdded | Should -BeOfType [datetime]
+        }
+        (Get-NotificationChannel -Name "PesterOutput" -IncludeDefinition).Definition.url | Should -Not -BeNullOrEmpty
+        (Get-NotificationTarget -Name "PesterOutput").added | Should -BeOfType [datetime]
+        Add-NotificationGroup -Name "PesterDates"
+        (Get-NotificationGroup -Name "PesterDates").DateModified | Should -BeOfType [datetime]
 
     }
 

@@ -11,9 +11,9 @@
         $groups = $script:store.groups.psobject.copy()
 
         If ( $PSBoundParameters.ContainsKey('Name') ) {
-            $groups | Where-Object { $_.Name -like $Name }
+            $groups | Where-Object { $_.Name -like $Name } | ConvertTo-StoreOutput
         } else {
-            $groups
+            $groups | ConvertTo-StoreOutput
         }
 
     }

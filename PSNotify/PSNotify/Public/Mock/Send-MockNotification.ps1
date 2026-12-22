@@ -19,7 +19,7 @@ function Send-MockNotification {
 
     process {
 
-        $channel = Get-MockChannel -Name $Name
+        $channel = Get-Channel -Name $Name -Type "Mock"
 
         $entry = [PSCustomObject]@{
             "name" = $Name

@@ -12,6 +12,9 @@ function Get-NotificationChannel {
          #[ValidateSet("Email", "Teams", "Telegram", "Slack", "All")]
          [ChannelType]$Type = [ChannelType]::All
 
+        ,[Parameter(Mandatory=$false)]
+         [Switch]$IncludeDefinition      # also show the settings, including the encrypted secrets
+
     )
 
     process {
@@ -41,7 +44,7 @@ function Get-NotificationChannel {
         }
 
         # Return
-        $channels
+        $channels | ConvertTo-StoreOutput -IncludeDefinition:$IncludeDefinition
 
     }
 
