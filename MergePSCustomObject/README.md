@@ -1,7 +1,9 @@
 
 # Apteco PS Modules - PowerShell merge PSCustomObject
 
-This module merges two PSCustomObjects into one. It is able to handle nested structures like hashtables, arrays and PSCustomObjects. Please see the examples below.
+This module merges two PSCustomObjects (`Merge-PSCustomObject`) or two hashtables (`Merge-Hashtable`) into one. It is able to handle nested structures like hashtables, arrays and PSCustomObjects. Please see the examples below, the examples for `Merge-Hashtable` are in the [MergeHashtable README](../MergeHashtable/README.md) and in `Get-Help Merge-Hashtable -Examples`.
+
+`Merge-Hashtable` moved into this module with 0.4.0, the module `MergeHashtable` is now only an empty shell that requires this one. If `Install-Module` complains that `Merge-Hashtable` is already available (from MergeHashtable 0.3.0 or older), add `-AllowClobber` or run `Uninstall-Module MergeHashtable -AllVersions` first.
 
 ```PowerShell
 $left = [PSCustomObject]@{
@@ -48,9 +50,6 @@ Street    : Schaumainkai 87
 The result keeps the property order of left, properties added from right come last. `-MergeArrays` keeps the order of left and appends the items of right that are not in it yet (case sensitive, different objects are both kept).
 
 A filled nested hashtable or PSCustomObject on the left side is kept when the right side value is empty or `$null`. Values that are not merged are the same objects as in the input, not copies, so changing a nested value of the result also changes the input.
-
-To merge nested hashtables with `-MergeHashtables` you also need the module `MergeHashtable`. It is not installed automatically, this module tells you when it is missing.
-
 # Installation
 
 You can just download the whole repository here and pick this script or your can use PSGallery through PowerShell commands directly.

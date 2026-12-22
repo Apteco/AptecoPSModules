@@ -31,7 +31,6 @@ jobs:
         run: |
           Set-PSRepository PSGallery -InstallationPolicy Trusted
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
-          Install-Module MergeHashtable   -Force -Scope CurrentUser
 
       - name: Analyse — errors (blocking)
         shell: pwsh
@@ -112,7 +111,6 @@ jobs:
         run: |
           Set-PSRepository PSGallery -InstallationPolicy Trusted
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
-          Install-Module MergeHashtable   -Force -Scope CurrentUser
 
       - name: Fix trailing whitespace
         shell: pwsh

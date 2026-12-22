@@ -7,8 +7,6 @@ on:
     paths:
       - 'MergePSCustomObject/**.ps1'
       - 'MergePSCustomObject/**.psm1'
-      - 'MergeHashtable/**.ps1'
-      - 'MergeHashtable/**.psm1'
 
   workflow_dispatch:
 
@@ -28,8 +26,8 @@ jobs:
       - name: Check out repository code
         uses: actions/checkout@v5
 
-      # No PSGallery setup needed -- Merge-PSCustomObject.Tests.ps1 imports the sibling
-      # MergeHashtable module from this same checkout, not from PSGallery
+      # No PSGallery setup needed -- the tests import MergePSCustomObject (incl. Merge-Hashtable)
+      # from this same checkout
 
       - name: Run Pester Tests (powershell on ${{ matrix.os }})
         if: matrix.shell == 'powershell'

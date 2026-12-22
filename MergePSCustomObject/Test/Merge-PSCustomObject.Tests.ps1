@@ -1,9 +1,4 @@
 BeforeAll {
-    # Import the sibling module from the local checkout FIRST (not PSGallery) so it satisfies
-    # MergePSCustomObject.psd1's RequiredModules entry with this repo's current code, not whatever
-    # happens to be published -- avoids version skew between the two modules under test
-    Import-Module $PSScriptRoot/../../"MergeHashtable/MergeHashtable" -Force
-
     # Import the module
     Import-Module $PSScriptRoot/../"MergePSCustomObject" -Force
 
@@ -251,6 +246,12 @@ Describe 'Merge-PSCustomObject' {
 
             $result.PSObject.Properties.Name | Should -Be @("a","b","c","d")
             $result.b | Should -Be 9
+
+        }
+
+        It 'Exports Merge-Hashtable from this module' {
+
+            ( Get-Command Merge-Hashtable ).ModuleName | Should -Be "MergePSCustomObject"
 
         }
 
