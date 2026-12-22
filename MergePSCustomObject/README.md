@@ -38,14 +38,18 @@ will result to
 
 ```
 firstname : Florian
-Street    : Schaumainkai 87
 lastname  : von Bracht
-address   : {[Postcode, 60596], [Street, Schaumainkai 87]}
-tags      : {company, nice, wow}
+address   : {[Street, Schaumainkai 87], [Postcode, 60596]}
+tags      : {nice, company, wow}
 product   : @{name=Orbit; owner=Apteco Ltd.; sprint=106}
+Street    : Schaumainkai 87
 ```
 
-This module is dependent on MergeHashtable so you only need to install either this one or the other.
+The result keeps the property order of left, properties added from right come last. `-MergeArrays` keeps the order of left and appends the items of right that are not in it yet (case sensitive, different objects are both kept).
+
+A filled nested hashtable or PSCustomObject on the left side is kept when the right side value is empty or `$null`. Values that are not merged are the same objects as in the input, not copies, so changing a nested value of the result also changes the input.
+
+To merge nested hashtables with `-MergeHashtables` you also need the module `MergeHashtable`. It is not installed automatically, this module tells you when it is missing.
 
 # Installation
 
@@ -166,9 +170,9 @@ Merge-PSCustomObject -Left $left -right $right -AddPropertiesFromRight
 results to
 
 ```
-firstname Street          lastname
---------- ------          --------
-Florian   Schaumainkai 87 von Bracht
+firstname lastname   Street
+--------- --------   ------
+Florian   von Bracht Schaumainkai 87
 ```
 
 So it adds properties from right to left that are not existing in left
@@ -203,7 +207,7 @@ firstname lastname   address
 Florian   von Bracht @{Postcode=60596}
 ```
 
-So it replaces the PSCustomObject from left with the one from right. Using the `-MergeHashtables` flag will merge the child PSCustomObject as well
+So it replaces the PSCustomObject from left with the one from right. Using the `-MergePSCustomObjects` flag will merge the child PSCustomObject as well
 
 
 ## Example 4
@@ -267,7 +271,7 @@ Merge-PSCustomObject -Left $left -right $right -MergePSCustomObjects -AddPropert
 will result to
 
 ```
-firstname Street          lastname   address
---------- ------          --------   -------
-Florian   Schaumainkai 87 von Bracht @{Postcode=60596; Street=Kaiserstraße 35}
+firstname lastname   address                                   Street
+--------- --------   -------                                   ------
+Florian   von Bracht @{Street=Kaiserstraße 35; Postcode=60596} Schaumainkai 87
 ```

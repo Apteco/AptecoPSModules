@@ -202,6 +202,70 @@ Describe 'Merge-PSCustomObject' {
 
         }
 
+        It 'Keeps the order of left and appends new items from right' {
+
+            $result = Merge-PSCustomObject -Left ([PSCustomObject]@{ "tags" = @("z","a") }) -Right ([PSCustomObject]@{ "tags" = @("m","a") }) -MergeArrays
+
+            $result.tags | Should -Be @("z","a","m")
+
+        }
+
+        It 'Stays an array for one item' {
+
+            $result = Merge-PSCustomObject -Left ([PSCustomObject]@{ "tags" = @("a") }) -Right ([PSCustomObject]@{ "tags" = @("a") }) -MergeArrays
+
+            ,$result.tags | Should -BeOfType [object[]]
+            $result.tags.Count | Should -Be 1
+
+        }
+
+        It 'Keeps different objects and is case sensitive' {
+
+            $left = [PSCustomObject]@{ "items" = @( [PSCustomObject]@{ "n" = 1 }, "A" ) }
+            $right = [PSCustomObject]@{ "items" = @( [PSCustomObject]@{ "n" = 2 }, "a" ) }
+
+            $result = Merge-PSCustomObject -Left $left -Right $right -MergeArrays
+
+            $result.items.Count | Should -Be 4
+
+        }
+
+    }
+
+    Context 'Edge cases' {
+
+        It 'Works with an empty left object (regression)' {
+
+            $result = Merge-PSCustomObject -Left ([PSCustomObject]@{}) -Right ([PSCustomObject]@{ "b" = 9 }) -AddPropertiesFromRight
+
+            $result.b | Should -Be 9
+
+        }
+
+        It 'Keeps the property order of left and appends new properties from right' {
+
+            $left = [PSCustomObject]@{ "a" = 1; "b" = 2; "c" = 3 }
+            $right = [PSCustomObject]@{ "d" = 4; "b" = 9 }
+
+            $result = Merge-PSCustomObject -Left $left -Right $right -AddPropertiesFromRight
+
+            $result.PSObject.Properties.Name | Should -Be @("a","b","c","d")
+            $result.b | Should -Be 9
+
+        }
+
+        It 'Merges an [ordered] property with a PSCustomObject from JSON (settings case)' {
+
+            $left = [PSCustomObject]@{ "sub" = [ordered]@{ "a" = 1 } }
+            $right = '{ "sub": { "b": 2 } }' | ConvertFrom-Json
+
+            $result = Merge-PSCustomObject -Left $left -Right $right -MergePSCustomObjects -MergeHashtables -AddPropertiesFromRight
+
+            $result.sub.a | Should -Be 1
+            $result.sub.b | Should -Be 2
+
+        }
+
     }
 
     Context 'Deep combination of PSCustomObject and Hashtable nesting' {

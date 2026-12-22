@@ -43,9 +43,13 @@ firstname                      Florian
 lastname                       von Bracht
 product                        @{name=Orbit; owner=Apteco Ltd.; sprint=106}
 Street                         Schaumainkai 87
-tags                           {company, nice, wow}
+tags                           {nice, company, wow}
 address                        {[Postcode, 60596], [Street, Schaumainkai 87]}
 ```
+
+The result has the type of left: a `[hashtable]` gives a `[hashtable]`, an `[ordered]` dictionary gives an `[ordered]` dictionary and keeps the key order (keys added from right come last). `-MergeArrays` keeps the order of left and appends the items of right that are not in it yet (case sensitive, different objects are both kept).
+
+A filled nested hashtable or PSCustomObject on the left side is kept when the right side value is empty or `$null`. Values that are not merged are the same objects as in the input, not copies, so changing a nested value of the result also changes the input.
 
 This module is dependent on MergePSCustomObject if you need to merge nested PSCustomObjects. So you either need to install `MergePSCustomObject` which installs the two modules or install this module and manually `Install-Module MergePSCustomObject`. This module will give you a hint automatically when it is missing something.
 
