@@ -8,11 +8,11 @@
 
 @{
 
-# Script module or binary module file associated with this manifest.
-RootModule = 'MergeHashtable.psm1'
+# No RootModule: this is a manifest-only module now, Merge-Hashtable lives in MergePSCustomObject
+# RootModule = ''
 
 # Version number of this module.
-ModuleVersion = '0.3.0'
+ModuleVersion = '0.4.0'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -31,6 +31,10 @@ Copyright = '(c) 2026 Apteco GmbH. All rights reserved.'
 
 # Description of the functionality provided by this module
 Description = 'Apteco PS Modules - PowerShell merge Hashtable
+
+SUPERSEDED: Merge-Hashtable is now part of the module MergePSCustomObject (0.4.0 and later).
+This module contains no code anymore and only installs/imports MergePSCustomObject, so existing
+scripts that install or import MergeHashtable keep working. For new scripts use MergePSCustomObject directly.
 
 This module merges two hashtables into one. It is able to handle nested structures like hashtables, arrays and PSCustomObjects. Please see the examples below.
 
@@ -91,8 +95,9 @@ PowerShellVersion = '5.1'
 # ProcessorArchitecture = ''
 
 # Modules that must be imported into the global environment prior to importing this module
+# MergePSCustomObject 0.4.0+ contains Merge-Hashtable, this module only forwards to it
 RequiredModules = @(
-    #"MergePSCustomObject"
+    @{ ModuleName = "MergePSCustomObject"; ModuleVersion = "0.4.0" }
 )
 
 # Assemblies that must be loaded prior to importing this module
@@ -111,6 +116,8 @@ RequiredModules = @(
 # NestedModules = @()
 
 # Functions to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no functions to export.
+# Merge-Hashtable is defined in MergePSCustomObject, not here. Listing it anyway makes command autoload pick
+# this version (which loads MergePSCustomObject) instead of falling back to an older installed MergeHashtable (<= 0.3.0) that still contains the code
 FunctionsToExport = @(
     "Merge-Hashtable"
 )
@@ -152,6 +159,10 @@ PrivateData = @{
 
         # ReleaseNotes of this module
         ReleaseNotes = '
+0.4.0 Superseded: Merge-Hashtable moved into the module MergePSCustomObject (0.4.0 and later). This module
+      contains no code anymore and only requires MergePSCustomObject >= 0.4.0, so installing or importing
+      MergeHashtable still gives you Merge-Hashtable. If Install-Module complains that Merge-Hashtable is
+      already available (from an older MergeHashtable), use -AllowClobber or uninstall the old MergeHashtable first
 0.3.0 Breaking: -MergeArrays no longer sorts. It keeps the order of left and appends new items from right.
       Duplicates are now found by .NET equality instead of Sort-Object -Unique: strings are case sensitive,
       [int] 1 and [long] 1 (e.g. from ConvertFrom-Json) are different, and different hashtables/PSCustomObjects

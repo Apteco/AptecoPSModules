@@ -262,17 +262,6 @@ function Merge-Hashtable {
 
                 Write-Verbose "Going recursively into '$( $key )'"
 
-                # Check if we have all dependencies available. Get-InstalledModule only knows about
-                # PowerShellGet-installed modules, so it misses a MergePSCustomObject that is merely
-                # imported into the session (e.g. from a local path) -- Get-Module catches both cases
-                If ( -not ( Get-Module -Name "MergePSCustomObject" ) -and -not ( Get-Module -Name "MergePSCustomObject" -ListAvailable ) )
-                {
-                    Write-Warning "You need to install the module 'MergePSCustomObject' to use this feature"
-                    Write-Warning "Install-Module -Name MergePSCustomObject"
-                    Write-Warning "https://www.powershellgallery.com/packages/MergePSCustomObject"
-                    throw "Please install 'MergePSCustomObject'"
-                }
-
                 # Recursively call this function, if it is nested ps custom
                 $params = [Hashtable]@{
                     "Left" = [PSCustomObject]$l

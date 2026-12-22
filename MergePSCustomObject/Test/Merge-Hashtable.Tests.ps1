@@ -1,11 +1,6 @@
 BeforeAll {
-    # Import the module
-    Import-Module $PSScriptRoot/../"MergeHashtable" -Force
-
-    # Sibling module needed for the -MergePSCustomObjects recursion tests further down.
-    # Imported from the local checkout (not PSGallery) so both modules under test are always the
-    # current repo code, avoiding version skew between a locally-changed module and a stale published one
-    Import-Module $PSScriptRoot/../../"MergePSCustomObject/MergePSCustomObject" -Force
+    # Merge-Hashtable is part of MergePSCustomObject since 0.4.0
+    Import-Module $PSScriptRoot/../"MergePSCustomObject" -Force
 }
 
 Describe 'Merge-Hashtable' {

@@ -243,11 +243,11 @@ to count the rows in a csv file. It uses a .NET streamreader and is extremly fas
 
 ## MergeHashtable
 
-This module merges two Hashtables into one. It is able to handle nested structures like hashtables, arrays and PSCustomObjects. 
+Superseded: `Merge-Hashtable` is part of MergePSCustomObject since 0.4.0. This module is only an empty shell that requires MergePSCustomObject, so existing scripts keep working.
 
 ## MergePSCustomObject
 
-This module merges PSCustomObjects into one. It is able to handle nested structures like hashtables, arrays and PSCustomObjects.
+This module merges two PSCustomObjects (`Merge-PSCustomObject`) or two hashtables (`Merge-Hashtable`) into one. It is able to handle nested structures like hashtables, arrays and PSCustomObjects.
 
 ## OSMGeocode
 

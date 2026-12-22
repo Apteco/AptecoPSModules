@@ -12,7 +12,7 @@
 RootModule = 'MergePSCustomObject.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.3.0'
+ModuleVersion = '0.4.0'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -32,7 +32,7 @@ Copyright = '(c) 2026 Apteco GmbH. All rights reserved.'
 # Description of the functionality provided by this module
 Description = 'Apteco PS Modules - PowerShell merge PSCustomObject
 
-This module merges two PSCustomObjects into one. It is able to handle nested structures like hashtables, arrays and PSCustomObjects. Please see the examples below.
+This module merges two PSCustomObjects (Merge-PSCustomObject) or two hashtables (Merge-Hashtable) into one. It is able to handle nested structures like hashtables, arrays and PSCustomObjects. Please see the examples below.
 
 Just use
 
@@ -90,11 +90,7 @@ PowerShellVersion = '5.1'
 # ProcessorArchitecture = ''
 
 # Modules that must be imported into the global environment prior to importing this module
-# MergeHashtable is only needed for the -MergeHashtables recursion feature, so it is a soft
-# dependency (checked lazily at call time in Merge-PSCustomObject.ps1), not a hard requirement here
-RequiredModules = @(
-    #"MergeHashtable"
-)
+RequiredModules = @()
 
 # Assemblies that must be loaded prior to importing this module
 # RequiredAssemblies = @()
@@ -114,6 +110,7 @@ RequiredModules = @(
 # Functions to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no functions to export.
 FunctionsToExport = @(
     "Merge-PSCustomObject"
+    "Merge-Hashtable"
 )
 
 # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.
@@ -146,13 +143,17 @@ PrivateData = @{
         LicenseUri = 'https://gist.github.com/gitfvb/58930387ee8677b5ccef93ffc115d836'
 
         # A URL to the main website for this project.
-        ProjectUri = 'https://github.com/Apteco/AptecoPSModules/tree/main/MergeHashtable'
+        ProjectUri = 'https://github.com/Apteco/AptecoPSModules/tree/main/MergePSCustomObject'
 
         # A URL to an icon representing this module.
         IconUri = 'https://www.apteco.de/sites/default/files/favicon_3.ico'
 
         # ReleaseNotes of this module
         ReleaseNotes = '
+0.4.0 Merge-Hashtable moved into this module from the module MergeHashtable, which is now only an empty
+      shell (0.4.0) that requires this module. Both functions call each other directly, the "is the other
+      module installed" checks are gone. If Install-Module complains that Merge-Hashtable is already available
+      (from an older MergeHashtable), use -AllowClobber or uninstall the old MergeHashtable first
 0.3.0 Breaking: -MergeArrays no longer sorts. It keeps the order of left and appends new items from right.
       Duplicates are now found by .NET equality instead of Sort-Object -Unique: strings are case sensitive,
       [int] 1 and [long] 1 (e.g. from ConvertFrom-Json) are different, and different hashtables/PSCustomObjects

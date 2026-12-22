@@ -107,6 +107,25 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # MergeHashtable is only a shell that requires MergePSCustomObject >= the version in its psd1.
+      # Publish-Module rejects it until that version is on PSGallery, and both publish workflows start
+      # on the same push to main -- so wait for the MergePSCustomObject publish to land first
+      - name: Wait for required MergePSCustomObject on PSGallery
+        shell: pwsh
+        run: |
+          $psd1 = Import-PowerShellDataFile 'MergeHashtable/MergeHashtable/MergeHashtable.psd1'
+          $req  = $psd1.RequiredModules | Where-Object { $_.ModuleName -eq 'MergePSCustomObject' }
+          for ( $i = 0; $i -lt 30; $i++ ) {
+            if ( Find-Module MergePSCustomObject -MinimumVersion $req.ModuleVersion -Repository PSGallery -ErrorAction SilentlyContinue ) {
+              Write-Host "MergePSCustomObject >= $( $req.ModuleVersion ) is on PSGallery." -ForegroundColor Green
+              exit 0
+            }
+            Write-Host "Waiting for MergePSCustomObject >= $( $req.ModuleVersion ) on PSGallery ($( $i + 1 )/30)..."
+            Start-Sleep -Seconds 60
+          }
+          Write-Error "MergePSCustomObject >= $( $req.ModuleVersion ) did not appear on PSGallery within 30 minutes. Publish it first, then re-run this workflow."
+          exit 1
+
       - name: Install dependencies
         shell: pwsh
         run: |
